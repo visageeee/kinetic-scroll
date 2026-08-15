@@ -6,6 +6,14 @@ Instead of stopping immediately when the mouse wheel stops, a quick scroll can c
 
 A GTK3 configuration interface is included for adjusting the scrolling behaviour, selecting a mouse, managing application-specific rules, and testing your settings.
 
+## Screenshot
+
+![Kinetic Scroll settings](media/kinetic-scroll-ui.png)
+
+## Demo
+
+https://github.com/user-attachments/assets/REPLACE-WITH-GITHUB-VIDEO-ID
+
 ## Features
 
 - Smooth kinetic/inertial mouse-wheel scrolling
