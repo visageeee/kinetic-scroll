@@ -13,6 +13,7 @@ This is mostly "vibe coded" so use at your own discretion.
 ![Kinetic Scroll settings](media/kinetic-scroll-ui.png)
 
 ## Demo
+This shows the effect of short quick flicks of the mouse wheel on default settings.
 
 ![Kinetic scrolling demo](media/kinetic-scroll-demo.webp)
 
