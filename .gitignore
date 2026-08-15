@@ -1,0 +1,15 @@
+kinetic-scroll
+kinetic-scroll-ui
+
+*.o
+*.out
+*.log
+
+*~
+*.swp
+*.swo
+
+.vscode/
+.idea/
+
+.DS_Store

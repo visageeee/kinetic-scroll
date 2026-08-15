@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Kinetic Scroll
+Comment=Add smooth inertial scrolling to a mouse wheel
+Exec=kinetic-scroll-ui
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;X-XFCE-SettingsDialog;
+OnlyShowIn=XFCE;
+StartupNotify=true
+
+X-XfceSettingsName=Kinetic Scroll
+X-XfcePluggable=false
