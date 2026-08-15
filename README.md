@@ -12,7 +12,7 @@ A GTK3 configuration interface is included for adjusting the scrolling behaviour
 
 ## Demo
 
-https://github.com/user-attachments/assets/REPLACE-WITH-GITHUB-VIDEO-ID
+![Kinetic scrolling demo](media/kinetic-scroll-demo.webp)
 
 ## Features
 
