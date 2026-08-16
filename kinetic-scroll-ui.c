@@ -46,6 +46,19 @@ typedef struct {
     double acceleration_delay;
     double accelerated_max_speed;
 
+    char bypass_modifier[16];
+
+    gboolean drag_enabled;
+    char drag_modifier[64];
+    char drag_button[16];
+    double drag_sensitivity;
+    double drag_throw_strength;
+    double drag_velocity_smooth_time;
+    double drag_friction;
+    double drag_stop_speed;
+    double drag_max_throw_speed;
+    gboolean drag_natural_direction;
+
     AppMode app_mode;
 
     char apps[MAX_APPS][MAX_CLASS_LEN];
@@ -76,6 +89,23 @@ typedef struct {
     GtkWidget *acceleration_scale;
     GtkWidget *acceleration_delay_scale;
     GtkWidget *accelerated_max_speed_scale;
+
+    GtkWidget *bypass_modifier_combo;
+
+    GtkWidget *drag_enabled_check;
+    GtkWidget *drag_shift_check;
+    GtkWidget *drag_ctrl_check;
+    GtkWidget *drag_alt_check;
+    GtkWidget *drag_super_check;
+    GtkWidget *drag_space_check;
+    GtkWidget *drag_button_combo;
+    GtkWidget *drag_sensitivity_scale;
+    GtkWidget *drag_throw_strength_scale;
+    GtkWidget *drag_velocity_scale;
+    GtkWidget *drag_friction_scale;
+    GtkWidget *drag_stop_speed_scale;
+    GtkWidget *drag_max_throw_speed_scale;
+    GtkWidget *drag_natural_check;
 
     GtkWidget *velocity_scale;
     GtkWidget *single_notch_scale;
@@ -121,6 +151,19 @@ config_defaults(Config *config)
     config->acceleration         = 20.0;
     config->acceleration_delay   = 0.400;
     config->accelerated_max_speed = 100.0;
+
+    snprintf(config->bypass_modifier, sizeof(config->bypass_modifier), "none");
+
+    config->drag_enabled              = TRUE;
+    snprintf(config->drag_modifier, sizeof(config->drag_modifier), "super");
+    snprintf(config->drag_button, sizeof(config->drag_button), "middle");
+    config->drag_sensitivity          = 3.0;
+    config->drag_throw_strength       = 1.0;
+    config->drag_velocity_smooth_time = 0.040;
+    config->drag_friction             = 5.0;
+    config->drag_stop_speed           = 0.20;
+    config->drag_max_throw_speed      = 120.0;
+    config->drag_natural_direction    = TRUE;
 
     config->app_mode =
         APP_MODE_BLACKLIST;
@@ -576,6 +619,76 @@ load_config(
         else if (
             strcmp(
                 section,
+                "bypass"
+            ) == 0
+        ) {
+            if (strcmp(key, "modifier") == 0) {
+                snprintf(
+                    result.bypass_modifier,
+                    sizeof(result.bypass_modifier),
+                    "%s",
+                    value
+                );
+            }
+        }
+
+        else if (
+            strcmp(
+                section,
+                "drag"
+            ) == 0
+        ) {
+            if (strcmp(key, "enabled") == 0) {
+                result.drag_enabled =
+                    g_ascii_strcasecmp(value, "true") == 0 ||
+                    strcmp(value, "1") == 0 ||
+                    g_ascii_strcasecmp(value, "yes") == 0;
+            }
+            else if (strcmp(key, "modifier") == 0) {
+                snprintf(
+                    result.drag_modifier,
+                    sizeof(result.drag_modifier),
+                    "%s",
+                    value
+                );
+            }
+            else if (strcmp(key, "button") == 0) {
+                snprintf(
+                    result.drag_button,
+                    sizeof(result.drag_button),
+                    "%s",
+                    value
+                );
+            }
+            else if (strcmp(key, "sensitivity") == 0) {
+                result.drag_sensitivity = number;
+            }
+            else if (strcmp(key, "throw_strength") == 0) {
+                result.drag_throw_strength = number;
+            }
+            else if (strcmp(key, "velocity_smooth_time") == 0) {
+                result.drag_velocity_smooth_time = number;
+            }
+            else if (strcmp(key, "friction") == 0) {
+                result.drag_friction = number;
+            }
+            else if (strcmp(key, "stop_speed") == 0) {
+                result.drag_stop_speed = number;
+            }
+            else if (strcmp(key, "max_throw_speed") == 0) {
+                result.drag_max_throw_speed = number;
+            }
+            else if (strcmp(key, "natural_direction") == 0) {
+                result.drag_natural_direction =
+                    g_ascii_strcasecmp(value, "true") == 0 ||
+                    strcmp(value, "1") == 0 ||
+                    g_ascii_strcasecmp(value, "yes") == 0;
+            }
+        }
+
+        else if (
+            strcmp(
+                section,
                 "apps"
             ) == 0
         ) {
@@ -735,6 +848,13 @@ save_config(App *app)
     char acceleration_delay[64];
     char accelerated_max_speed[64];
 
+    char drag_sensitivity[64];
+    char drag_throw_strength[64];
+    char drag_velocity_smooth_time[64];
+    char drag_friction[64];
+    char drag_stop_speed[64];
+    char drag_max_throw_speed[64];
+
 
     g_ascii_formatd(
         velocity,
@@ -816,6 +936,13 @@ save_config(App *app)
         app->config.accelerated_max_speed
     );
 
+    g_ascii_formatd(drag_sensitivity, sizeof(drag_sensitivity), "%.3f", app->config.drag_sensitivity);
+    g_ascii_formatd(drag_throw_strength, sizeof(drag_throw_strength), "%.3f", app->config.drag_throw_strength);
+    g_ascii_formatd(drag_velocity_smooth_time, sizeof(drag_velocity_smooth_time), "%.4f", app->config.drag_velocity_smooth_time);
+    g_ascii_formatd(drag_friction, sizeof(drag_friction), "%.3f", app->config.drag_friction);
+    g_ascii_formatd(drag_stop_speed, sizeof(drag_stop_speed), "%.3f", app->config.drag_stop_speed);
+    g_ascii_formatd(drag_max_throw_speed, sizeof(drag_max_throw_speed), "%.3f", app->config.drag_max_throw_speed);
+
 
     if (
         fprintf(
@@ -839,6 +966,23 @@ save_config(App *app)
             "accelerated_max_speed=%s\n"
             "\n"
 
+            "[bypass]\n"
+            "modifier=%s\n"
+            "\n"
+
+            "[drag]\n"
+            "enabled=%s\n"
+            "modifier=%s\n"
+            "button=%s\n"
+            "sensitivity=%s\n"
+            "throw_strength=%s\n"
+            "velocity_smooth_time=%s\n"
+            "friction=%s\n"
+            "stop_speed=%s\n"
+            "max_throw_speed=%s\n"
+            "natural_direction=%s\n"
+            "\n"
+
             "[smoothing]\n"
             "velocity_smooth_time=%s\n"
             "single_notch_time=%s\n"
@@ -860,6 +1004,19 @@ save_config(App *app)
             acceleration,
             acceleration_delay,
             accelerated_max_speed,
+
+            app->config.bypass_modifier,
+
+            app->config.drag_enabled ? "true" : "false",
+            app->config.drag_modifier,
+            app->config.drag_button,
+            drag_sensitivity,
+            drag_throw_strength,
+            drag_velocity_smooth_time,
+            drag_friction,
+            drag_stop_speed,
+            drag_max_throw_speed,
+            app->config.drag_natural_direction ? "true" : "false",
 
             velocity,
             single,
@@ -1490,7 +1647,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_label
                 ),
-                "<span size='16000' weight='bold'>AUTHENTICATING</span>"
+                "<span size='16000' weight='bold'>AUTHENTICATINGâ€¦</span>"
             );
 
 
@@ -1498,7 +1655,7 @@ set_ui_state(
                 GTK_BUTTON(
                     app->power_button
                 ),
-                "Turning On"
+                "Turning Onâ€¦"
             );
 
 
@@ -1562,7 +1719,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_indicator
                 ),
-                "<span foreground='#fbc02d' size='20000'>â—</span>"
+                "<span foreground='#fbc02d' size='20000'>&#x25CF;</span>"
             );
 
 
@@ -3450,6 +3607,249 @@ settings_changed(
 }
 
 
+
+static void
+bypass_modifier_changed(
+    GtkComboBox *combo,
+    gpointer user_data
+)
+{
+    App *app = user_data;
+
+    if (app->loading)
+        return;
+
+    const gchar *modifier =
+        gtk_combo_box_get_active_id(combo);
+
+    if (!modifier)
+        modifier = "none";
+
+    snprintf(
+        app->config.bypass_modifier,
+        sizeof(app->config.bypass_modifier),
+        "%s",
+        modifier
+    );
+
+    save_config(app);
+}
+
+
+static gboolean
+drag_modifier_string_has(
+    const char *text,
+    const char *name
+)
+{
+    if (!text || !name)
+        return FALSE;
+
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer), "%s", text);
+
+    char *saveptr = NULL;
+    char *token = strtok_r(buffer, "+, ", &saveptr);
+
+    while (token) {
+        if (g_ascii_strcasecmp(token, name) == 0)
+            return TRUE;
+
+        if (
+            g_ascii_strcasecmp(name, "ctrl") == 0 &&
+            g_ascii_strcasecmp(token, "control") == 0
+        )
+            return TRUE;
+
+        token = strtok_r(NULL, "+, ", &saveptr);
+    }
+
+    return FALSE;
+}
+
+
+static void
+collect_drag_modifiers(App *app)
+{
+    char buffer[64] = "";
+
+#define APPEND_MOD(name) \
+    do { \
+        if (buffer[0]) \
+            g_strlcat(buffer, "+", sizeof(buffer)); \
+        g_strlcat(buffer, (name), sizeof(buffer)); \
+    } while (0)
+
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_shift_check)))
+        APPEND_MOD("shift");
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_ctrl_check)))
+        APPEND_MOD("ctrl");
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_alt_check)))
+        APPEND_MOD("alt");
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_super_check)))
+        APPEND_MOD("super");
+    if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_space_check)))
+        APPEND_MOD("space");
+
+#undef APPEND_MOD
+
+    if (!buffer[0])
+        snprintf(buffer, sizeof(buffer), "none");
+
+    snprintf(
+        app->config.drag_modifier,
+        sizeof(app->config.drag_modifier),
+        "%s",
+        buffer
+    );
+}
+
+
+static gboolean
+drag_has_any_modifier(App *app)
+{
+    return
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_shift_check)) ||
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_ctrl_check)) ||
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_alt_check)) ||
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_super_check)) ||
+        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(app->drag_space_check));
+}
+
+
+static void
+drag_settings_changed(
+    GtkWidget *widget,
+    gpointer user_data
+)
+{
+    (void)widget;
+
+    App *app = user_data;
+
+    if (app->loading)
+        return;
+
+    app->config.drag_enabled =
+        gtk_toggle_button_get_active(
+            GTK_TOGGLE_BUTTON(app->drag_enabled_check)
+        );
+
+    const gchar *button =
+        gtk_combo_box_get_active_id(
+            GTK_COMBO_BOX(app->drag_button_combo)
+        );
+
+    /*
+     * Left mouse must never be allowed as a bare drag trigger. If the
+     * user selects Left while no modifier is selected, automatically
+     * require Super. The daemon also enforces this as a safety backstop.
+     */
+    if (
+        button &&
+        strcmp(button, "left") == 0 &&
+        !drag_has_any_modifier(app)
+    ) {
+        app->loading = TRUE;
+        gtk_toggle_button_set_active(
+            GTK_TOGGLE_BUTTON(app->drag_super_check),
+            TRUE
+        );
+        app->loading = FALSE;
+    }
+
+    collect_drag_modifiers(app);
+
+    if (button) {
+        snprintf(
+            app->config.drag_button,
+            sizeof(app->config.drag_button),
+            "%s",
+            button
+        );
+    }
+
+    app->config.drag_sensitivity =
+        gtk_range_get_value(GTK_RANGE(app->drag_sensitivity_scale));
+    app->config.drag_throw_strength =
+        gtk_range_get_value(GTK_RANGE(app->drag_throw_strength_scale));
+    app->config.drag_velocity_smooth_time =
+        gtk_range_get_value(GTK_RANGE(app->drag_velocity_scale));
+    app->config.drag_friction =
+        gtk_range_get_value(GTK_RANGE(app->drag_friction_scale));
+    app->config.drag_stop_speed =
+        gtk_range_get_value(GTK_RANGE(app->drag_stop_speed_scale));
+    app->config.drag_max_throw_speed =
+        gtk_range_get_value(GTK_RANGE(app->drag_max_throw_speed_scale));
+    app->config.drag_natural_direction =
+        gtk_toggle_button_get_active(
+            GTK_TOGGLE_BUTTON(app->drag_natural_check)
+        );
+
+    save_config(app);
+}
+
+
+static void
+reset_drag_clicked(
+    GtkButton *button,
+    gpointer user_data
+)
+{
+    (void)button;
+
+    App *app = user_data;
+    Config defaults;
+    config_defaults(&defaults);
+
+    app->config.drag_enabled = defaults.drag_enabled;
+    snprintf(app->config.drag_modifier, sizeof(app->config.drag_modifier), "%s", defaults.drag_modifier);
+    snprintf(app->config.drag_button, sizeof(app->config.drag_button), "%s", defaults.drag_button);
+    app->config.drag_sensitivity = defaults.drag_sensitivity;
+    app->config.drag_throw_strength = defaults.drag_throw_strength;
+    app->config.drag_velocity_smooth_time = defaults.drag_velocity_smooth_time;
+    app->config.drag_friction = defaults.drag_friction;
+    app->config.drag_stop_speed = defaults.drag_stop_speed;
+    app->config.drag_max_throw_speed = defaults.drag_max_throw_speed;
+    app->config.drag_natural_direction = defaults.drag_natural_direction;
+
+    app->loading = TRUE;
+
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->drag_enabled_check), app->config.drag_enabled);
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_shift_check),
+        drag_modifier_string_has(app->config.drag_modifier, "shift")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_ctrl_check),
+        drag_modifier_string_has(app->config.drag_modifier, "ctrl")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_alt_check),
+        drag_modifier_string_has(app->config.drag_modifier, "alt")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_super_check),
+        drag_modifier_string_has(app->config.drag_modifier, "super")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_space_check),
+        drag_modifier_string_has(app->config.drag_modifier, "space")
+    );
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(app->drag_button_combo), app->config.drag_button);
+    gtk_range_set_value(GTK_RANGE(app->drag_sensitivity_scale), app->config.drag_sensitivity);
+    gtk_range_set_value(GTK_RANGE(app->drag_throw_strength_scale), app->config.drag_throw_strength);
+    gtk_range_set_value(GTK_RANGE(app->drag_velocity_scale), app->config.drag_velocity_smooth_time);
+    gtk_range_set_value(GTK_RANGE(app->drag_friction_scale), app->config.drag_friction);
+    gtk_range_set_value(GTK_RANGE(app->drag_stop_speed_scale), app->config.drag_stop_speed);
+    gtk_range_set_value(GTK_RANGE(app->drag_max_throw_speed_scale), app->config.drag_max_throw_speed);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->drag_natural_check), app->config.drag_natural_direction);
+
+    app->loading = FALSE;
+    save_config(app);
+}
+
+
 /* ============================================================
  * RESET
  * ============================================================
@@ -4400,6 +4800,63 @@ build_ui(App *app)
     );
 
 
+    /* Temporary bypass */
+
+    gtk_box_pack_start(
+        GTK_BOX(settings_page),
+        make_heading("Temporary bypass"),
+        FALSE,
+        FALSE,
+        0
+    );
+
+    GtkWidget *bypass_grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(bypass_grid), 10);
+    gtk_grid_set_column_spacing(GTK_GRID(bypass_grid), 16);
+
+    app->bypass_modifier_combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->bypass_modifier_combo), "none", "None");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->bypass_modifier_combo), "shift", "Shift");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->bypass_modifier_combo), "ctrl", "Ctrl");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->bypass_modifier_combo), "alt", "Alt");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->bypass_modifier_combo), "super", "Super");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->bypass_modifier_combo), "space", "Space");
+
+    if (
+        !gtk_combo_box_set_active_id(
+            GTK_COMBO_BOX(app->bypass_modifier_combo),
+            app->config.bypass_modifier
+        )
+    ) {
+        gtk_combo_box_set_active_id(
+            GTK_COMBO_BOX(app->bypass_modifier_combo),
+            "none"
+        );
+    }
+
+    gtk_widget_set_tooltip_text(
+        app->bypass_modifier_combo,
+        "While this modifier is held, ordinary mouse-wheel input is passed "
+        "through without kinetic smoothing, acceleration or momentum. "
+        "Holding it also stops an existing wheel momentum tail."
+    );
+
+    attach_setting(
+        GTK_GRID(bypass_grid),
+        0,
+        "Disable kinetic scrolling while held",
+        app->bypass_modifier_combo
+    );
+
+    gtk_box_pack_start(
+        GTK_BOX(settings_page),
+        bypass_grid,
+        FALSE,
+        FALSE,
+        0
+    );
+
+
     GtkWidget *reset_button =
         gtk_button_new_with_label(
             "Reset tuning defaults"
@@ -4443,6 +4900,197 @@ build_ui(App *app)
         settings_page,
         settings_tab
     );
+
+
+    /* ========================================================
+     * DRAG SCROLL TAB
+     * ========================================================
+     */
+
+    GtkWidget *drag_page =
+        gtk_box_new(
+            GTK_ORIENTATION_VERTICAL,
+            14
+        );
+
+    gtk_container_set_border_width(
+        GTK_CONTAINER(drag_page),
+        14
+    );
+
+    GtkWidget *drag_description =
+        gtk_label_new(
+            "Grab & Throw lets you hold a modifier and mouse button, "
+            "drag the page directly, then release it with momentum. "
+            "These settings are independent of mouse-wheel inertia."
+        );
+
+    gtk_label_set_line_wrap(GTK_LABEL(drag_description), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(drag_description), 0.0);
+    gtk_box_pack_start(GTK_BOX(drag_page), drag_description, FALSE, FALSE, 0);
+
+    app->drag_enabled_check =
+        gtk_check_button_new_with_label("Enable Grab & Throw scrolling");
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_enabled_check),
+        app->config.drag_enabled
+    );
+    gtk_widget_set_tooltip_text(
+        app->drag_enabled_check,
+        "Enable modifier + mouse-button drag scrolling."
+    );
+    gtk_box_pack_start(GTK_BOX(drag_page), app->drag_enabled_check, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(
+        GTK_BOX(drag_page),
+        make_heading("Gesture"),
+        FALSE,
+        FALSE,
+        0
+    );
+
+    GtkWidget *drag_gesture_grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(drag_gesture_grid), 10);
+    gtk_grid_set_column_spacing(GTK_GRID(drag_gesture_grid), 16);
+
+    GtkWidget *modifier_label = gtk_label_new("Modifiers");
+    gtk_label_set_xalign(GTK_LABEL(modifier_label), 0.0);
+
+    GtkWidget *modifier_box =
+        gtk_box_new(
+            GTK_ORIENTATION_HORIZONTAL,
+            10
+        );
+
+    app->drag_shift_check = gtk_check_button_new_with_label("Shift");
+    app->drag_ctrl_check = gtk_check_button_new_with_label("Ctrl");
+    app->drag_alt_check = gtk_check_button_new_with_label("Alt");
+    app->drag_super_check = gtk_check_button_new_with_label("Super");
+    app->drag_space_check = gtk_check_button_new_with_label("Space");
+
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_shift_check),
+        drag_modifier_string_has(app->config.drag_modifier, "shift")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_ctrl_check),
+        drag_modifier_string_has(app->config.drag_modifier, "ctrl")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_alt_check),
+        drag_modifier_string_has(app->config.drag_modifier, "alt")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_super_check),
+        drag_modifier_string_has(app->config.drag_modifier, "super")
+    );
+    gtk_toggle_button_set_active(
+        GTK_TOGGLE_BUTTON(app->drag_space_check),
+        drag_modifier_string_has(app->config.drag_modifier, "space")
+    );
+
+    gtk_widget_set_tooltip_text(
+        modifier_box,
+        "Choose any combination. All selected modifiers must be held when the drag begins."
+    );
+
+    gtk_box_pack_start(GTK_BOX(modifier_box), app->drag_shift_check, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(modifier_box), app->drag_ctrl_check, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(modifier_box), app->drag_alt_check, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(modifier_box), app->drag_super_check, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(modifier_box), app->drag_space_check, FALSE, FALSE, 0);
+
+    GtkWidget *button_label = gtk_label_new("Mouse button");
+    gtk_label_set_xalign(GTK_LABEL(button_label), 0.0);
+    app->drag_button_combo = gtk_combo_box_text_new();
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->drag_button_combo), "left", "Left (modifier required)");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->drag_button_combo), "middle", "Middle");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->drag_button_combo), "right", "Right");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->drag_button_combo), "back", "Back");
+    gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(app->drag_button_combo), "forward", "Forward");
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(app->drag_button_combo), app->config.drag_button);
+    gtk_widget_set_tooltip_text(app->drag_button_combo, "Mouse button used to grab the page. Left mouse always requires at least one modifier.");
+
+    gtk_grid_attach(GTK_GRID(drag_gesture_grid), modifier_label, 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(drag_gesture_grid), modifier_box, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(drag_gesture_grid), button_label, 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(drag_gesture_grid), app->drag_button_combo, 1, 1, 1, 1);
+    gtk_widget_set_hexpand(modifier_box, TRUE);
+    gtk_widget_set_hexpand(app->drag_button_combo, TRUE);
+
+    /*
+     * A stale/manual config containing left+none is made safe in the UI too.
+     * The daemon independently refuses bare-left activation.
+     */
+    if (
+        g_strcmp0(app->config.drag_button, "left") == 0 &&
+        !drag_has_any_modifier(app)
+    ) {
+        gtk_toggle_button_set_active(
+            GTK_TOGGLE_BUTTON(app->drag_super_check),
+            TRUE
+        );
+        snprintf(
+            app->config.drag_modifier,
+            sizeof(app->config.drag_modifier),
+            "super"
+        );
+    }
+    gtk_box_pack_start(GTK_BOX(drag_page), drag_gesture_grid, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(drag_page), make_heading("Drag"), FALSE, FALSE, 0);
+    GtkWidget *drag_motion_grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(drag_motion_grid), 10);
+    gtk_grid_set_column_spacing(GTK_GRID(drag_motion_grid), 16);
+
+    app->drag_sensitivity_scale = make_scale(0.2, 10.0, 0.1, app->config.drag_sensitivity, 1);
+    gtk_widget_set_tooltip_text(app->drag_sensitivity_scale, "How far the page moves for a given amount of mouse movement.");
+    app->drag_velocity_scale = make_scale(0.005, 0.150, 0.005, app->config.drag_velocity_smooth_time, 3);
+    gtk_widget_set_tooltip_text(app->drag_velocity_scale, "Smoothing used when measuring release velocity. Higher values make throws steadier but less immediate.");
+    app->drag_natural_check = gtk_check_button_new_with_label("Natural direction (content follows the hand)");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->drag_natural_check), app->config.drag_natural_direction);
+    gtk_widget_set_tooltip_text(app->drag_natural_check, "When enabled, dragging downward pulls the document content downward.");
+
+    attach_setting(GTK_GRID(drag_motion_grid), 0, "Sensitivity", app->drag_sensitivity_scale);
+    attach_setting(GTK_GRID(drag_motion_grid), 1, "Velocity smoothing", app->drag_velocity_scale);
+    gtk_box_pack_start(GTK_BOX(drag_page), drag_motion_grid, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(drag_page), app->drag_natural_check, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(drag_page), make_heading("Throw inertia"), FALSE, FALSE, 0);
+    GtkWidget *drag_inertia_grid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(drag_inertia_grid), 10);
+    gtk_grid_set_column_spacing(GTK_GRID(drag_inertia_grid), 16);
+
+    app->drag_throw_strength_scale = make_scale(0.0, 3.0, 0.05, app->config.drag_throw_strength, 2);
+    gtk_widget_set_tooltip_text(app->drag_throw_strength_scale, "Multiplier applied to the measured release velocity. Set to 0 to disable the throw while keeping drag scrolling.");
+    app->drag_friction_scale = make_scale(0.1, 15.0, 0.1, app->config.drag_friction, 2);
+    gtk_widget_set_tooltip_text(app->drag_friction_scale, "How quickly a released drag slows down. Lower values coast longer.");
+    app->drag_stop_speed_scale = make_scale(0.01, 2.0, 0.05, app->config.drag_stop_speed, 2);
+    gtk_widget_set_tooltip_text(app->drag_stop_speed_scale, "Velocity at which a drag throw is considered finished.");
+    app->drag_max_throw_speed_scale = make_scale(10.0, 300.0, 5.0, app->config.drag_max_throw_speed, 0);
+    gtk_widget_set_tooltip_text(app->drag_max_throw_speed_scale, "Maximum release velocity allowed for a drag throw.");
+
+    attach_setting(GTK_GRID(drag_inertia_grid), 0, "Throw strength", app->drag_throw_strength_scale);
+    attach_setting(GTK_GRID(drag_inertia_grid), 1, "Friction", app->drag_friction_scale);
+    attach_setting(GTK_GRID(drag_inertia_grid), 2, "Stop speed", app->drag_stop_speed_scale);
+    attach_setting(GTK_GRID(drag_inertia_grid), 3, "Maximum throw speed", app->drag_max_throw_speed_scale);
+    gtk_box_pack_start(GTK_BOX(drag_page), drag_inertia_grid, FALSE, FALSE, 0);
+
+    GtkWidget *reset_drag_button = gtk_button_new_with_label("Reset drag defaults");
+    gtk_widget_set_halign(reset_drag_button, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(reset_drag_button, "Restore Grab & Throw settings to their defaults.");
+    gtk_box_pack_end(GTK_BOX(drag_page), reset_drag_button, FALSE, FALSE, 0);
+
+    GtkWidget *drag_scroller = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(
+        GTK_SCROLLED_WINDOW(drag_scroller),
+        GTK_POLICY_NEVER,
+        GTK_POLICY_AUTOMATIC
+    );
+    gtk_container_add(GTK_CONTAINER(drag_scroller), drag_page);
+
+    GtkWidget *drag_tab = gtk_label_new("Drag Scroll");
+    gtk_notebook_append_page(GTK_NOTEBOOK(notebook), drag_scroller, drag_tab);
 
 
     /* ========================================================
@@ -4996,6 +5644,30 @@ build_ui(App *app)
             app
         );
     }
+
+
+    g_signal_connect(
+        app->bypass_modifier_combo,
+        "changed",
+        G_CALLBACK(bypass_modifier_changed),
+        app
+    );
+
+    g_signal_connect(app->drag_enabled_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_shift_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_ctrl_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_alt_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_super_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_space_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_button_combo, "changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_sensitivity_scale, "value-changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_throw_strength_scale, "value-changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_velocity_scale, "value-changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_friction_scale, "value-changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_stop_speed_scale, "value-changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_max_throw_speed_scale, "value-changed", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(app->drag_natural_check, "toggled", G_CALLBACK(drag_settings_changed), app);
+    g_signal_connect(reset_drag_button, "clicked", G_CALLBACK(reset_drag_clicked), app);
 
 
     g_signal_connect(

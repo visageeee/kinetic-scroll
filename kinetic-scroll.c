@@ -5,6 +5,9 @@
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/cursorfont.h>
+#include <X11/Xcursor/Xcursor.h>
+#include <X11/keysym.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -41,6 +44,22 @@ typedef enum {
     APP_MODE_WHITELIST
 } AppMode;
 
+enum {
+    DRAG_MOD_SHIFT = 1u << 0,
+    DRAG_MOD_CTRL  = 1u << 1,
+    DRAG_MOD_ALT   = 1u << 2,
+    DRAG_MOD_SUPER = 1u << 3,
+    DRAG_MOD_SPACE = 1u << 4
+};
+
+typedef enum {
+    DRAG_BUTTON_LEFT,
+    DRAG_BUTTON_MIDDLE,
+    DRAG_BUTTON_RIGHT,
+    DRAG_BUTTON_BACK,
+    DRAG_BUTTON_FORWARD
+} DragButton;
+
 
 typedef struct {
     double velocity_smooth_time;
@@ -56,6 +75,19 @@ typedef struct {
     double acceleration;
     double acceleration_delay;
     double accelerated_max_speed;
+
+    unsigned int bypass_modifiers;
+
+    int drag_enabled;
+    unsigned int drag_modifiers;
+    DragButton drag_button;
+    double drag_sensitivity;
+    double drag_throw_strength;
+    double drag_velocity_smooth_time;
+    double drag_friction;
+    double drag_stop_speed;
+    double drag_max_throw_speed;
+    int drag_natural_direction;
 
     AppMode app_mode;
 
@@ -82,6 +114,19 @@ config_defaults(Config *config)
     config->acceleration         = 20.0;
     config->acceleration_delay   = 0.400;
     config->accelerated_max_speed = 100.0;
+
+    config->bypass_modifiers          = 0;
+
+    config->drag_enabled              = 1;
+    config->drag_modifiers            = DRAG_MOD_SUPER;
+    config->drag_button               = DRAG_BUTTON_MIDDLE;
+    config->drag_sensitivity          = 3.0;
+    config->drag_throw_strength       = 1.0;
+    config->drag_velocity_smooth_time = 0.040;
+    config->drag_friction             = 5.0;
+    config->drag_stop_speed           = 0.20;
+    config->drag_max_throw_speed      = 120.0;
+    config->drag_natural_direction    = 1;
 
     config->app_mode             = APP_MODE_BLACKLIST;
 }
@@ -202,6 +247,179 @@ parse_app_list(
     }
 }
 
+
+static unsigned int
+parse_drag_modifiers(const char *value)
+{
+    if (!value || !*value || strcasecmp(value, "none") == 0)
+        return 0;
+
+    unsigned int result = 0;
+    char buffer[128];
+
+    snprintf(buffer, sizeof(buffer), "%s", value);
+
+    char *saveptr = NULL;
+    char *token = strtok_r(buffer, "+, ", &saveptr);
+
+    while (token) {
+        if (strcasecmp(token, "shift") == 0)
+            result |= DRAG_MOD_SHIFT;
+        else if (
+            strcasecmp(token, "ctrl") == 0 ||
+            strcasecmp(token, "control") == 0
+        )
+            result |= DRAG_MOD_CTRL;
+        else if (strcasecmp(token, "alt") == 0)
+            result |= DRAG_MOD_ALT;
+        else if (
+            strcasecmp(token, "super") == 0 ||
+            strcasecmp(token, "meta") == 0 ||
+            strcasecmp(token, "win") == 0
+        )
+            result |= DRAG_MOD_SUPER;
+        else if (strcasecmp(token, "space") == 0)
+            result |= DRAG_MOD_SPACE;
+
+        token = strtok_r(NULL, "+, ", &saveptr);
+    }
+
+    return result;
+}
+
+static const char *
+drag_modifier_name(unsigned int modifiers)
+{
+    static char buffer[96];
+    buffer[0] = '\0';
+
+    if (modifiers == 0) {
+        snprintf(buffer, sizeof(buffer), "none");
+        return buffer;
+    }
+
+#define APPEND_MODIFIER(name) \
+    do { \
+        if (buffer[0]) \
+            strncat(buffer, "+", sizeof(buffer) - strlen(buffer) - 1); \
+        strncat(buffer, (name), sizeof(buffer) - strlen(buffer) - 1); \
+    } while (0)
+
+    if (modifiers & DRAG_MOD_SHIFT) APPEND_MODIFIER("shift");
+    if (modifiers & DRAG_MOD_CTRL)  APPEND_MODIFIER("ctrl");
+    if (modifiers & DRAG_MOD_ALT)   APPEND_MODIFIER("alt");
+    if (modifiers & DRAG_MOD_SUPER) APPEND_MODIFIER("super");
+    if (modifiers & DRAG_MOD_SPACE) APPEND_MODIFIER("space");
+
+#undef APPEND_MODIFIER
+
+    return buffer;
+}
+
+static DragButton
+parse_drag_button(const char *value)
+{
+    if (strcasecmp(value, "left") == 0)
+        return DRAG_BUTTON_LEFT;
+    if (strcasecmp(value, "right") == 0)
+        return DRAG_BUTTON_RIGHT;
+    if (strcasecmp(value, "back") == 0)
+        return DRAG_BUTTON_BACK;
+    if (strcasecmp(value, "forward") == 0)
+        return DRAG_BUTTON_FORWARD;
+    return DRAG_BUTTON_MIDDLE;
+}
+
+static const char *
+drag_button_name(DragButton button)
+{
+    switch (button) {
+        case DRAG_BUTTON_LEFT:    return "left";
+        case DRAG_BUTTON_MIDDLE:  return "middle";
+        case DRAG_BUTTON_RIGHT:   return "right";
+        case DRAG_BUTTON_BACK:    return "back";
+        case DRAG_BUTTON_FORWARD: return "forward";
+    }
+    return "middle";
+}
+
+static unsigned short
+drag_button_code(DragButton button)
+{
+    switch (button) {
+        case DRAG_BUTTON_LEFT:    return BTN_LEFT;
+        case DRAG_BUTTON_MIDDLE:  return BTN_MIDDLE;
+        case DRAG_BUTTON_RIGHT:   return BTN_RIGHT;
+        case DRAG_BUTTON_BACK:    return BTN_BACK;
+        case DRAG_BUTTON_FORWARD: return BTN_FORWARD;
+    }
+    return BTN_MIDDLE;
+}
+
+static int
+space_key_is_down(Display *display)
+{
+    char keys[32];
+    memset(keys, 0, sizeof(keys));
+
+    XQueryKeymap(display, keys);
+
+    KeyCode keycode =
+        XKeysymToKeycode(
+            display,
+            XK_space
+        );
+
+    if (keycode == 0)
+        return 0;
+
+    return
+        (
+            keys[keycode >> 3] &
+            (1 << (keycode & 7))
+        ) != 0;
+}
+
+
+static int
+drag_modifiers_match(
+    Display *display,
+    unsigned int required,
+    unsigned int mask
+)
+{
+    if (
+        (required & DRAG_MOD_SHIFT) &&
+        !(mask & ShiftMask)
+    )
+        return 0;
+
+    if (
+        (required & DRAG_MOD_CTRL) &&
+        !(mask & ControlMask)
+    )
+        return 0;
+
+    if (
+        (required & DRAG_MOD_ALT) &&
+        !(mask & Mod1Mask)
+    )
+        return 0;
+
+    if (
+        (required & DRAG_MOD_SUPER) &&
+        !(mask & Mod4Mask)
+    )
+        return 0;
+
+    if (
+        (required & DRAG_MOD_SPACE) &&
+        !space_key_is_down(display)
+    )
+        return 0;
+
+    return 1;
+}
 
 /* ============================================================
  * LOAD CONFIG
@@ -391,6 +609,55 @@ load_config(
         }
 
         else if (
+            strcmp(section, "bypass") == 0
+        ) {
+            if (strcmp(key, "modifier") == 0) {
+                result.bypass_modifiers = parse_drag_modifiers(value);
+            }
+        }
+
+        else if (
+            strcmp(section, "drag") == 0
+        ) {
+            if (strcmp(key, "enabled") == 0) {
+                result.drag_enabled =
+                    strcasecmp(value, "true") == 0 ||
+                    strcmp(value, "1") == 0 ||
+                    strcasecmp(value, "yes") == 0;
+            }
+            else if (strcmp(key, "modifier") == 0) {
+                result.drag_modifiers = parse_drag_modifiers(value);
+            }
+            else if (strcmp(key, "button") == 0) {
+                result.drag_button = parse_drag_button(value);
+            }
+            else if (strcmp(key, "sensitivity") == 0) {
+                result.drag_sensitivity = number;
+            }
+            else if (strcmp(key, "throw_strength") == 0) {
+                result.drag_throw_strength = number;
+            }
+            else if (strcmp(key, "velocity_smooth_time") == 0) {
+                result.drag_velocity_smooth_time = number;
+            }
+            else if (strcmp(key, "friction") == 0) {
+                result.drag_friction = number;
+            }
+            else if (strcmp(key, "stop_speed") == 0) {
+                result.drag_stop_speed = number;
+            }
+            else if (strcmp(key, "max_throw_speed") == 0) {
+                result.drag_max_throw_speed = number;
+            }
+            else if (strcmp(key, "natural_direction") == 0) {
+                result.drag_natural_direction =
+                    strcasecmp(value, "true") == 0 ||
+                    strcmp(value, "1") == 0 ||
+                    strcasecmp(value, "yes") == 0;
+            }
+        }
+
+        else if (
             strcmp(section, "apps") == 0
         ) {
             saw_new_apps_section = 1;
@@ -505,6 +772,19 @@ load_config(
     if (result.accelerated_max_speed < result.max_speed)
         result.accelerated_max_speed = result.max_speed;
 
+    if (result.drag_sensitivity < 0.05)
+        result.drag_sensitivity = 0.05;
+    if (result.drag_throw_strength < 0.0)
+        result.drag_throw_strength = 0.0;
+    if (result.drag_velocity_smooth_time < 0.001)
+        result.drag_velocity_smooth_time = 0.001;
+    if (result.drag_friction < 0.0)
+        result.drag_friction = 0.0;
+    if (result.drag_stop_speed < 0.0)
+        result.drag_stop_speed = 0.0;
+    if (result.drag_max_throw_speed < 1.0)
+        result.drag_max_throw_speed = 1.0;
+
 
     *config = result;
 
@@ -530,6 +810,17 @@ print_config(
         "  acceleration:       %.2f\n"
         "  acceleration delay: %.3f\n"
         "  accelerated max:    %.2f\n"
+        "  bypass modifier:    %s\n"
+        "  drag enabled:       %s\n"
+        "  drag modifier:      %s\n"
+        "  drag button:        %s\n"
+        "  drag sensitivity:   %.2f\n"
+        "  drag throw:         %.2f\n"
+        "  drag smoothing:     %.3f\n"
+        "  drag friction:      %.2f\n"
+        "  drag stop speed:    %.2f\n"
+        "  drag max throw:     %.2f\n"
+        "  drag direction:     %s\n"
         "  app mode:           %s\n"
         "  app list:",
 
@@ -546,6 +837,19 @@ print_config(
         config->acceleration,
         config->acceleration_delay,
         config->accelerated_max_speed,
+
+        drag_modifier_name(config->bypass_modifiers),
+
+        config->drag_enabled ? "yes" : "no",
+        drag_modifier_name(config->drag_modifiers),
+        drag_button_name(config->drag_button),
+        config->drag_sensitivity,
+        config->drag_throw_strength,
+        config->drag_velocity_smooth_time,
+        config->drag_friction,
+        config->drag_stop_speed,
+        config->drag_max_throw_speed,
+        config->drag_natural_direction ? "natural" : "inverted",
 
         config->app_mode == APP_MODE_WHITELIST
             ? "whitelist"
@@ -651,6 +955,80 @@ window_under_pointer(
     }
 
     return current;
+}
+
+
+/*
+ * Keep the themed Grab & Throw cursor visible while dragging.
+ *
+ * We deliberately do not use XGrabPointer here. An active X11 pointer grab
+ * would reroute the synthetic wheel events generated by our uinput device and
+ * prevent the application beneath the pointer from receiving the scroll.
+ *
+ * Some toolkits redefine their cursor while handling scroll/input events, and
+ * the X11 child beneath a stationary pointer can also change as content moves.
+ * Therefore we re-apply the cursor to the current deepest child throughout the
+ * drag instead of setting it only once at gesture start.
+ */
+static void
+update_grab_cursor(
+    Display *display,
+    Cursor cursor,
+    Window *cursor_window
+)
+{
+    if (cursor == None)
+        return;
+
+    Window current =
+        window_under_pointer(display);
+
+    if (current == None)
+        return;
+
+    if (
+        *cursor_window != None &&
+        *cursor_window != current
+    ) {
+        XUndefineCursor(
+            display,
+            *cursor_window
+        );
+    }
+
+    /*
+     * Do this even when current == *cursor_window. GTK/GDK or another toolkit
+     * may have changed the cursor since our previous loop iteration.
+     */
+    XDefineCursor(
+        display,
+        current,
+        cursor
+    );
+
+    *cursor_window = current;
+
+    XFlush(display);
+}
+
+
+static void
+clear_grab_cursor(
+    Display *display,
+    Window *cursor_window
+)
+{
+    if (*cursor_window == None)
+        return;
+
+    XUndefineCursor(
+        display,
+        *cursor_window
+    );
+
+    XFlush(display);
+
+    *cursor_window = None;
 }
 
 
@@ -843,6 +1221,64 @@ pointer_should_use_kinetic(
 
 
 /* ============================================================
+ * MODIFIER STATE
+ * ============================================================
+ */
+
+static unsigned int
+pointer_modifier_mask(Display *display)
+{
+    Window root =
+        DefaultRootWindow(display);
+
+    Window root_return;
+    Window child_return;
+
+    int root_x;
+    int root_y;
+    int win_x;
+    int win_y;
+
+    unsigned int mask = 0;
+
+    if (
+        !XQueryPointer(
+            display,
+            root,
+            &root_return,
+            &child_return,
+            &root_x,
+            &root_y,
+            &win_x,
+            &win_y,
+            &mask
+        )
+    ) {
+        return 0;
+    }
+
+    return mask;
+}
+
+
+static int
+kinetic_bypass_is_active(
+    Display *display,
+    const Config *config
+)
+{
+    if (config->bypass_modifiers == 0)
+        return 0;
+
+    return drag_modifiers_match(
+        display,
+        config->bypass_modifiers,
+        pointer_modifier_mask(display)
+    );
+}
+
+
+/* ============================================================
  * TIME / SIGNALS
  * ============================================================
  */
@@ -976,6 +1412,55 @@ emit_hires_scroll(
 
     return emit_sync(fd);
 }
+
+
+
+/*
+ * Emit one 2D high-resolution scroll sample. Both axes are placed in the
+ * same evdev frame and followed by a single SYN_REPORT, so diagonal motion
+ * stays a diagonal vector all the way into X11/toolkits.
+ */
+static int
+emit_hires_scroll_2d(
+    int fd,
+    int horizontal,
+    int vertical
+)
+{
+    if (!horizontal && !vertical)
+        return 0;
+
+#ifdef REL_HWHEEL_HI_RES
+    if (
+        horizontal != 0 &&
+        emit_event(
+            fd,
+            EV_REL,
+            REL_HWHEEL_HI_RES,
+            horizontal
+        ) < 0
+    ) {
+        return -1;
+    }
+#else
+    (void)horizontal;
+#endif
+
+    if (
+        vertical != 0 &&
+        emit_event(
+            fd,
+            EV_REL,
+            REL_WHEEL_HI_RES,
+            vertical
+        ) < 0
+    ) {
+        return -1;
+    }
+
+    return emit_sync(fd);
+}
+
 
 
 /* ============================================================
@@ -1185,6 +1670,44 @@ main(
     }
 
 
+    /*
+     * Load the desktop cursor theme's closed grabbing hand. Cursor theme names
+     * vary a little, so try the common aliases before falling back to the old
+     * built-in X11 hand cursor.
+     */
+    Cursor grab_cursor =
+        XcursorLibraryLoadCursor(
+            display,
+            "grabbing"
+        );
+
+    if (grab_cursor == None) {
+        grab_cursor =
+            XcursorLibraryLoadCursor(
+                display,
+                "closedhand"
+            );
+    }
+
+    if (grab_cursor == None) {
+        grab_cursor =
+            XcursorLibraryLoadCursor(
+                display,
+                "grab"
+            );
+    }
+
+    if (grab_cursor == None) {
+        grab_cursor =
+            XCreateFontCursor(
+                display,
+                XC_hand2
+            );
+    }
+
+    Window grab_cursor_window = None;
+
+
     Config config;
     config_defaults(&config);
 
@@ -1364,6 +1887,30 @@ main(
     double acceleration_bonus = 0.0;
     int acceleration_direction = 0;
 
+    /*
+     * Grab & Throw is modelled as one true 2D gesture. REL_X and REL_Y are
+     * accumulated until SYN_REPORT, then processed together as a single
+     * motion vector. Velocity smoothing, throw limiting, friction and stopping
+     * all operate on the vector magnitude while preserving its direction.
+     */
+    int grab_scroll_active = 0;
+    int drag_momentum_active = 0;
+
+    unsigned short grab_active_button_code = 0;
+
+    int grab_pending_dx = 0;
+    int grab_pending_dy = 0;
+    double grab_last_motion_time = 0.0;
+
+    double grab_velocity_x = 0.0;
+    double grab_velocity_y = 0.0;
+
+    double drag_throw_velocity_x = 0.0;
+    double drag_throw_velocity_y = 0.0;
+
+    double drag_output_accumulator_x = 0.0;
+    double drag_output_accumulator_y = 0.0;
+
 
     while (
         running
@@ -1378,6 +1925,20 @@ main(
 
         double now =
             now_seconds();
+
+
+        /*
+         * Keep the grabbing cursor authoritative for the duration of the drag.
+         * This also handles the X11 child beneath the pointer changing while the
+         * document itself moves under a stationary cursor.
+         */
+        if (grab_scroll_active) {
+            update_grab_cursor(
+                display,
+                grab_cursor,
+                &grab_cursor_window
+            );
+        }
 
 
         /* config reload */
@@ -1426,6 +1987,36 @@ main(
         }
 
 
+        /*
+         * Temporary wheel-kinetic bypass.
+         *
+         * Holding the configured modifier immediately kills any existing
+         * wheel momentum. Drag & Throw has its own physics and is deliberately
+         * unaffected by this setting.
+         */
+        if (
+            kinetic_bypass_is_active(display, &config) &&
+            !grab_scroll_active &&
+            !drag_momentum_active
+        ) {
+            target_velocity = 0.0;
+            output_velocity = 0.0;
+            output_accumulator = 0.0;
+            isolated_notch_remaining = 0.0;
+
+            gesture_detents = 0;
+            physical_scrolling = 0;
+            previous_detent_time = 0.0;
+            last_detent_time = 0.0;
+            gesture_target = None;
+
+            acceleration_start_time = 0.0;
+            acceleration_last_detent_time = 0.0;
+            acceleration_bonus = 0.0;
+            acceleration_direction = 0;
+        }
+
+
         /* physical input */
 
         if (
@@ -1464,6 +2055,210 @@ main(
                         &events[i];
 
 
+                    /*
+                     * Configurable Grab & Throw.
+                     *
+                     * The configured button press/release and pointer motion
+                     * are swallowed while the gesture is active, so the target
+                     * application does not receive the drag and the visible
+                     * cursor remains fixed.
+                     */
+                    unsigned short configured_drag_button =
+                        drag_button_code(config.drag_button);
+
+                    if (
+                        ev->type == EV_KEY &&
+                        (
+                            ev->code == configured_drag_button ||
+                            (
+                                grab_scroll_active &&
+                                ev->code == grab_active_button_code
+                            )
+                        )
+                    ) {
+                        if (
+                            ev->value == 1 &&
+                            !grab_scroll_active &&
+                            config.drag_enabled
+                        ) {
+                            unsigned int modifier_mask =
+                                pointer_modifier_mask(display);
+
+                            if (
+                                (
+                                    config.drag_button != DRAG_BUTTON_LEFT ||
+                                    config.drag_modifiers != 0
+                                ) &&
+                                drag_modifiers_match(
+                                    display,
+                                    config.drag_modifiers,
+                                    modifier_mask
+                                ) &&
+                                pointer_should_use_kinetic(
+                                    display,
+                                    &config
+                                )
+                            ) {
+                                grab_scroll_active = 1;
+                                drag_momentum_active = 0;
+
+                                drag_throw_velocity_x = 0.0;
+                                drag_throw_velocity_y = 0.0;
+                                drag_output_accumulator_x = 0.0;
+                                drag_output_accumulator_y = 0.0;
+
+                                grab_active_button_code =
+                                    configured_drag_button;
+
+                                gesture_target =
+                                    window_under_pointer(display);
+
+                                /*
+                                 * Show the themed closed-hand cursor immediately.
+                                 * It is reasserted throughout the drag below because
+                                 * GTK/GDK and other toolkits may redefine cursors while
+                                 * processing our synthetic scroll events.
+                                 */
+                                update_grab_cursor(
+                                    display,
+                                    grab_cursor,
+                                    &grab_cursor_window
+                                );
+
+                                target_velocity = 0.0;
+                                output_velocity = 0.0;
+                                output_accumulator = 0.0;
+                                isolated_notch_remaining = 0.0;
+
+                                gesture_detents = 0;
+                                physical_scrolling = 0;
+                                previous_detent_time = 0.0;
+                                last_detent_time = 0.0;
+
+                                acceleration_start_time = 0.0;
+                                acceleration_last_detent_time = 0.0;
+                                acceleration_bonus = 0.0;
+                                acceleration_direction = 0;
+
+                                grab_pending_dx = 0;
+                                grab_pending_dy = 0;
+                                grab_last_motion_time = now_seconds();
+
+                                grab_velocity_x = 0.0;
+                                grab_velocity_y = 0.0;
+
+                                continue;
+                            }
+                        }
+                        else if (
+                            ev->value == 0 &&
+                            grab_scroll_active
+                        ) {
+                            grab_scroll_active = 0;
+
+                            clear_grab_cursor(
+                                display,
+                                &grab_cursor_window
+                            );
+
+                            double throw_velocity_x =
+                                grab_velocity_x *
+                                config.drag_throw_strength;
+
+                            double throw_velocity_y =
+                                grab_velocity_y *
+                                config.drag_throw_strength;
+
+                            /*
+                             * Limit the complete 2D vector, never either axis
+                             * independently. This preserves the exact throw angle.
+                             */
+                            double throw_speed =
+                                hypot(
+                                    throw_velocity_x,
+                                    throw_velocity_y
+                                );
+
+                            if (
+                                throw_speed >
+                                    config.drag_max_throw_speed &&
+                                throw_speed > 0.0
+                            ) {
+                                double scale =
+                                    config.drag_max_throw_speed /
+                                    throw_speed;
+
+                                throw_velocity_x *= scale;
+                                throw_velocity_y *= scale;
+                                throw_speed =
+                                    config.drag_max_throw_speed;
+                            }
+
+                            if (
+                                throw_speed >=
+                                    config.drag_stop_speed
+                            ) {
+                                drag_throw_velocity_x =
+                                    throw_velocity_x;
+
+                                drag_throw_velocity_y =
+                                    throw_velocity_y;
+
+                                drag_momentum_active = 1;
+                            }
+                            else {
+                                drag_throw_velocity_x = 0.0;
+                                drag_throw_velocity_y = 0.0;
+                                drag_output_accumulator_x = 0.0;
+                                drag_output_accumulator_y = 0.0;
+                                drag_momentum_active = 0;
+                                gesture_target = None;
+                            }
+
+                            /*
+                             * Drag momentum is completely separate from wheel
+                             * momentum. Do not leave wheel kinetic state alive.
+                             */
+                            target_velocity = 0.0;
+                            output_velocity = 0.0;
+                            output_accumulator = 0.0;
+                            gesture_detents = 0;
+                            physical_scrolling = 0;
+
+                            grab_pending_dx = 0;
+                            grab_pending_dy = 0;
+                            grab_last_motion_time = 0.0;
+                            grab_velocity_x = 0.0;
+                            grab_velocity_y = 0.0;
+                            grab_active_button_code = 0;
+
+                            continue;
+                        }
+                    }
+
+                    if (
+                        grab_scroll_active &&
+                        ev->type == EV_REL &&
+                        (
+                            ev->code == REL_X ||
+                            ev->code == REL_Y
+                        )
+                    ) {
+                        /*
+                         * X and Y often arrive as separate evdev events in the
+                         * same frame. Do not interpret them separately; collect
+                         * both and process one 2D sample at SYN_REPORT.
+                         */
+                        if (ev->code == REL_X)
+                            grab_pending_dx += ev->value;
+                        else
+                            grab_pending_dy += ev->value;
+
+                        continue;
+                    }
+
+
+
                     if (
                         ev->type == EV_REL &&
                         ev->code == REL_WHEEL &&
@@ -1473,10 +2268,20 @@ main(
                             pointer_should_use_kinetic(
                                 display,
                                 &config
+                            ) &&
+                            !kinetic_bypass_is_active(
+                                display,
+                                &config
                             );
 
                         bypass_wheel_frame =
                             !use_kinetic;
+
+                        drag_momentum_active = 0;
+                        drag_throw_velocity_x = 0.0;
+                        drag_throw_velocity_y = 0.0;
+                        drag_output_accumulator_x = 0.0;
+                        drag_output_accumulator_y = 0.0;
 
 
                         /*
@@ -1769,6 +2574,92 @@ main(
                         ev->type == EV_SYN &&
                         ev->code == SYN_REPORT
                     ) {
+                        if (grab_scroll_active) {
+                            if (
+                                grab_pending_dx != 0 ||
+                                grab_pending_dy != 0
+                            ) {
+                                double t = now_seconds();
+                                double dt_motion =
+                                    t - grab_last_motion_time;
+
+                                double direction =
+                                    config.drag_natural_direction
+                                    ? 1.0
+                                    : -1.0;
+
+                                double scroll_x =
+                                    -(double)grab_pending_dx *
+                                    config.drag_sensitivity *
+                                    direction;
+
+                                double scroll_y =
+                                    (double)grab_pending_dy *
+                                    config.drag_sensitivity *
+                                    direction;
+
+                                /*
+                                 * The direct drag displacement is also one 2D
+                                 * vector. The two protocol accumulators merely
+                                 * encode its X/Y components for X11.
+                                 */
+                                drag_output_accumulator_x +=
+                                    scroll_x;
+
+                                drag_output_accumulator_y +=
+                                    scroll_y;
+
+                                if (
+                                    dt_motion > 0.0 &&
+                                    dt_motion <= 0.250
+                                ) {
+                                    double instant_vx =
+                                        (scroll_x / HIRES_PER_DETENT) /
+                                        dt_motion;
+
+                                    double instant_vy =
+                                        (scroll_y / HIRES_PER_DETENT) /
+                                        dt_motion;
+
+                                    double alpha =
+                                        1.0 -
+                                        exp(
+                                            -dt_motion /
+                                            config.drag_velocity_smooth_time
+                                        );
+
+                                    /*
+                                     * One alpha for the whole sample means the
+                                     * smoothed velocity follows the 2D vector
+                                     * continuously instead of smoothing axes on
+                                     * unrelated event timestamps.
+                                     */
+                                    grab_velocity_x +=
+                                        (instant_vx - grab_velocity_x) *
+                                        alpha;
+
+                                    grab_velocity_y +=
+                                        (instant_vy - grab_velocity_y) *
+                                        alpha;
+                                }
+                                else {
+                                    grab_velocity_x = 0.0;
+                                    grab_velocity_y = 0.0;
+                                }
+
+                                grab_last_motion_time = t;
+                                grab_pending_dx = 0;
+                                grab_pending_dy = 0;
+                            }
+
+                            /*
+                             * The physical motion/button frame itself stays
+                             * swallowed while grabbing. Synthetic scroll packets
+                             * are emitted by our output stage below.
+                             */
+                            continue;
+                        }
+
                         if (
                             forward_event(
                                 virtual_fd,
@@ -1844,8 +2735,12 @@ main(
          * retains normal mouse-over behaviour.
          */
         if (
+            !grab_scroll_active &&
             !physical_scrolling &&
-            gesture_detents > 0 &&
+            (
+                gesture_detents > 0 ||
+                drag_momentum_active
+            ) &&
             gesture_target != None
         ) {
             Window current_target =
@@ -1872,6 +2767,11 @@ main(
                 acceleration_last_detent_time = 0.0;
                             acceleration_bonus = 0.0;
                             acceleration_direction = 0;
+                drag_momentum_active = 0;
+                drag_throw_velocity_x = 0.0;
+                drag_throw_velocity_y = 0.0;
+                drag_output_accumulator_x = 0.0;
+                drag_output_accumulator_y = 0.0;
             }
         }
 
@@ -1998,12 +2898,15 @@ main(
                 dt;
 
 
+            double active_stop_speed =
+                config.stop_speed;
+
             if (
                 !physical_scrolling &&
                 fabs(
                     output_velocity
                 ) <
-                    config.stop_speed
+                    active_stop_speed
             ) {
                 output_velocity = 0.0;
                 target_velocity = 0.0;
@@ -2014,10 +2917,56 @@ main(
                 last_detent_time = 0.0;
 
                 gesture_target = None;
+
                 acceleration_start_time = 0.0;
                 acceleration_last_detent_time = 0.0;
-                            acceleration_bonus = 0.0;
-                            acceleration_direction = 0;
+                acceleration_bonus = 0.0;
+                acceleration_direction = 0;
+
+                drag_momentum_active = 0;
+            }
+        }
+
+
+        /*
+         * 2D drag momentum. Friction is applied once to the vector, so both
+         * components decay by exactly the same factor and the throw direction
+         * cannot drift toward an axis. Stop testing also uses vector magnitude.
+         */
+        if (
+            !grab_scroll_active &&
+            drag_momentum_active
+        ) {
+            double decay =
+                exp(
+                    -config.drag_friction *
+                    dt
+                );
+
+            drag_throw_velocity_x *= decay;
+            drag_throw_velocity_y *= decay;
+
+            drag_output_accumulator_x +=
+                drag_throw_velocity_x *
+                HIRES_PER_DETENT *
+                dt;
+
+            drag_output_accumulator_y +=
+                drag_throw_velocity_y *
+                HIRES_PER_DETENT *
+                dt;
+
+            double drag_speed =
+                hypot(
+                    drag_throw_velocity_x,
+                    drag_throw_velocity_y
+                );
+
+            if (drag_speed < config.drag_stop_speed) {
+                drag_throw_velocity_x = 0.0;
+                drag_throw_velocity_y = 0.0;
+                drag_momentum_active = 0;
+                gesture_target = None;
             }
         }
 
@@ -2066,6 +3015,60 @@ main(
                 running = 0;
             }
         }
+
+
+        int drag_vertical_output = 0;
+        int drag_horizontal_output = 0;
+
+        if (drag_output_accumulator_y >= 1.0) {
+            drag_vertical_output =
+                (int)floor(drag_output_accumulator_y);
+        }
+        else if (drag_output_accumulator_y <= -1.0) {
+            drag_vertical_output =
+                (int)ceil(drag_output_accumulator_y);
+        }
+
+        if (drag_output_accumulator_x >= 1.0) {
+            drag_horizontal_output =
+                (int)floor(drag_output_accumulator_x);
+        }
+        else if (drag_output_accumulator_x <= -1.0) {
+            drag_horizontal_output =
+                (int)ceil(drag_output_accumulator_x);
+        }
+
+        if (drag_vertical_output > MAX_PACKET)
+            drag_vertical_output = MAX_PACKET;
+        if (drag_vertical_output < -MAX_PACKET)
+            drag_vertical_output = -MAX_PACKET;
+
+        if (drag_horizontal_output > MAX_PACKET)
+            drag_horizontal_output = MAX_PACKET;
+        if (drag_horizontal_output < -MAX_PACKET)
+            drag_horizontal_output = -MAX_PACKET;
+
+        if (
+            drag_vertical_output != 0 ||
+            drag_horizontal_output != 0
+        ) {
+            drag_output_accumulator_y -=
+                drag_vertical_output;
+
+            drag_output_accumulator_x -=
+                drag_horizontal_output;
+
+            if (
+                emit_hires_scroll_2d(
+                    virtual_fd,
+                    drag_horizontal_output,
+                    drag_vertical_output
+                ) < 0
+            ) {
+                running = 0;
+            }
+        }
+
     }
 
 
@@ -2083,6 +3086,25 @@ main(
     close(virtual_fd);
     close(physical_fd);
 
+    /*
+     * If the process is terminated during an active drag, restore the
+     * application's cursor before releasing our cursor resource.
+     */
+    clear_grab_cursor(
+        display,
+        &grab_cursor_window
+    );
+
+    if (
+        grab_cursor != None
+    ) {
+        XFreeCursor(
+            display,
+            grab_cursor
+        );
+    }
+
+    XFlush(display);
     XCloseDisplay(display);
 
     return EXIT_SUCCESS;
