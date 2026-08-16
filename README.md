@@ -16,9 +16,23 @@ This is mostly "vibe coded", so use at your own discretion.
 
 ## Demo
 
-This shows the effect of short quick flicks of the mouse wheel on default settings.
+### Mouse-wheel kinetic scrolling
 
-![Kinetic scrolling demo](media/kinetic-scroll-demo.webp)
+Short, quick flicks of the mouse wheel continue scrolling with momentum and gradually coast to a stop.
+
+![Kinetic mouse-wheel scrolling demo](media/kinetic-scroll-demo.webp)
+
+### Grab scrolling
+
+Grab lets you hold a configurable modifier and mouse button and directly drag the page in any direction.
+
+![Grab scrolling demo](media/dragdemo.webp)
+
+### Throwing
+
+Release the page while moving and it continues in the direction and speed of the drag, gradually slowing according to the configured drag physics.
+
+![Grab and throw demo](media/dragthrow.webp)
 
 ## Features
 

@@ -1894,6 +1894,7 @@ main(
      * all operate on the vector magnitude while preserving its direction.
      */
     int grab_scroll_active = 0;
+    int grab_cancelled_until_release = 0;
     int drag_momentum_active = 0;
 
     unsigned short grab_active_button_code = 0;
@@ -1933,11 +1934,54 @@ main(
          * document itself moves under a stationary cursor.
          */
         if (grab_scroll_active) {
-            update_grab_cursor(
-                display,
-                grab_cursor,
-                &grab_cursor_window
-            );
+            /*
+             * SAFE CURSOR-FOLLOW MODE
+             *
+             * The physical pointer is allowed to move with the user's hand.
+             * Because uinput wheel events can only scroll the window currently
+             * beneath that pointer, cancel the grab as soon as the pointer has
+             * actually left the X11 target where the gesture began.
+             *
+             * Keep swallowing the activating button until its physical release;
+             * forwarding a release after swallowing its press would produce an
+             * unmatched button event in the application.
+             */
+            Window current_grab_target =
+                window_under_pointer(display);
+
+            if (
+                gesture_target != None &&
+                current_grab_target != gesture_target
+            ) {
+                grab_scroll_active = 0;
+                grab_cancelled_until_release = 1;
+
+                clear_grab_cursor(
+                    display,
+                    &grab_cursor_window
+                );
+
+                grab_pending_dx = 0;
+                grab_pending_dy = 0;
+                grab_velocity_x = 0.0;
+                grab_velocity_y = 0.0;
+                grab_last_motion_time = 0.0;
+
+                drag_momentum_active = 0;
+                drag_throw_velocity_x = 0.0;
+                drag_throw_velocity_y = 0.0;
+                drag_output_accumulator_x = 0.0;
+                drag_output_accumulator_y = 0.0;
+
+                gesture_target = None;
+            }
+            else {
+                update_grab_cursor(
+                    display,
+                    grab_cursor,
+                    &grab_cursor_window
+                );
+            }
         }
 
 
@@ -2071,7 +2115,8 @@ main(
                         (
                             ev->code == configured_drag_button ||
                             (
-                                grab_scroll_active &&
+                                (grab_scroll_active ||
+                                 grab_cancelled_until_release) &&
                                 ev->code == grab_active_button_code
                             )
                         )
@@ -2149,6 +2194,21 @@ main(
 
                                 continue;
                             }
+                        }
+                        else if (
+                            ev->value == 0 &&
+                            grab_cancelled_until_release &&
+                            ev->code == grab_active_button_code
+                        ) {
+                            /*
+                             * The safe cursor-follow guard cancelled the gesture
+                             * after the pointer left its starting target. The
+                             * matching press was swallowed, so swallow this
+                             * release too and return to ordinary pointer use.
+                             */
+                            grab_cancelled_until_release = 0;
+                            grab_active_button_code = 0;
+                            continue;
                         }
                         else if (
                             ev->value == 0 &&
@@ -2245,14 +2305,30 @@ main(
                         )
                     ) {
                         /*
-                         * X and Y often arrive as separate evdev events in the
-                         * same frame. Do not interpret them separately; collect
-                         * both and process one 2D sample at SYN_REPORT.
+                         * Cursor-follow Grab & Throw:
+                         *
+                         * Read the same physical 2D motion for the drag physics,
+                         * but ALSO forward it to the virtual mouse. The visible
+                         * pointer therefore follows the user's hand while the
+                         * page moves with it.
+                         *
+                         * X and Y are still accumulated and interpreted together
+                         * as one vector at SYN_REPORT.
                          */
                         if (ev->code == REL_X)
                             grab_pending_dx += ev->value;
                         else
                             grab_pending_dy += ev->value;
+
+                        if (
+                            forward_event(
+                                virtual_fd,
+                                ev
+                            ) < 0
+                        ) {
+                            running = 0;
+                            break;
+                        }
 
                         continue;
                     }
@@ -2575,6 +2651,21 @@ main(
                         ev->code == SYN_REPORT
                     ) {
                         if (grab_scroll_active) {
+                            /*
+                             * Complete the forwarded pointer-motion frame first.
+                             * The scroll generated from this same frame is emitted
+                             * separately by the output stage.
+                             */
+                            if (
+                                forward_event(
+                                    virtual_fd,
+                                    ev
+                                ) < 0
+                            ) {
+                                running = 0;
+                                break;
+                            }
+
                             if (
                                 grab_pending_dx != 0 ||
                                 grab_pending_dy != 0
@@ -2608,6 +2699,63 @@ main(
 
                                 drag_output_accumulator_y +=
                                     scroll_y;
+
+                                /*
+                                 * LOW-LATENCY LIVE DRAG
+                                 *
+                                 * Do not leave the raw hand-following displacement
+                                 * queued for the normal MAX_PACKET-limited output loop.
+                                 * That limiter is useful for kinetic tails, but during
+                                 * a physical grab it can build a backlog and make the
+                                 * content visibly lag behind the cursor.
+                                 *
+                                 * Emit every whole high-resolution unit from this
+                                 * physical mouse frame immediately. Keep only the
+                                 * fractional remainder in the accumulators. Throw
+                                 * velocity is still smoothed separately below.
+                                 */
+                                int live_horizontal_output = 0;
+                                int live_vertical_output = 0;
+
+                                if (drag_output_accumulator_x >= 1.0) {
+                                    live_horizontal_output =
+                                        (int)floor(drag_output_accumulator_x);
+                                }
+                                else if (drag_output_accumulator_x <= -1.0) {
+                                    live_horizontal_output =
+                                        (int)ceil(drag_output_accumulator_x);
+                                }
+
+                                if (drag_output_accumulator_y >= 1.0) {
+                                    live_vertical_output =
+                                        (int)floor(drag_output_accumulator_y);
+                                }
+                                else if (drag_output_accumulator_y <= -1.0) {
+                                    live_vertical_output =
+                                        (int)ceil(drag_output_accumulator_y);
+                                }
+
+                                if (
+                                    live_horizontal_output != 0 ||
+                                    live_vertical_output != 0
+                                ) {
+                                    drag_output_accumulator_x -=
+                                        live_horizontal_output;
+
+                                    drag_output_accumulator_y -=
+                                        live_vertical_output;
+
+                                    if (
+                                        emit_hires_scroll_2d(
+                                            virtual_fd,
+                                            live_horizontal_output,
+                                            live_vertical_output
+                                        ) < 0
+                                    ) {
+                                        running = 0;
+                                        break;
+                                    }
+                                }
 
                                 if (
                                     dt_motion > 0.0 &&
@@ -2653,9 +2801,10 @@ main(
                             }
 
                             /*
-                             * The physical motion/button frame itself stays
-                             * swallowed while grabbing. Synthetic scroll packets
-                             * are emitted by our output stage below.
+                             * The activating mouse button stays swallowed, but
+                             * REL_X/REL_Y and this SYN_REPORT have been forwarded
+                             * so the cursor follows the hand. Synthetic scroll
+                             * packets are emitted by the output stage below.
                              */
                             continue;
                         }
