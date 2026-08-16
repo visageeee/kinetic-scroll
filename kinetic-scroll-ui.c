@@ -27,6 +27,7 @@ typedef enum {
     UI_STATE_OFF,
     UI_STATE_AUTHENTICATING,
     UI_STATE_ON,
+    UI_STATE_WAITING_FOR_MOUSE,
     UI_STATE_STOPPING
 } UiState;
 
@@ -114,6 +115,7 @@ typedef struct {
     Config config;
 
     char config_path[1024];
+    char status_path[1024];
 
     gboolean loading;
 
@@ -1570,6 +1572,42 @@ kinetic_scroll_is_running(void)
 
 
 /* ============================================================
+ * DAEMON RUNTIME STATUS
+ * ============================================================
+ */
+
+static gboolean
+daemon_waiting_for_mouse(App *app)
+{
+    FILE *file =
+        fopen(
+            app->status_path,
+            "r"
+        );
+
+    if (!file)
+        return FALSE;
+
+    char line[64] = "";
+
+    gboolean waiting =
+        fgets(
+            line,
+            sizeof(line),
+            file
+        ) != NULL &&
+        g_str_has_prefix(
+            line,
+            "waiting"
+        );
+
+    fclose(file);
+
+    return waiting;
+}
+
+
+/* ============================================================
  * UI STATE
  * ============================================================
  */
@@ -1647,7 +1685,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_label
                 ),
-                "<span size='16000' weight='bold'>AUTHENTICATINGâ€¦</span>"
+                "<span size='16000' weight='bold'>AUTHENTICATING</span>"
             );
 
 
@@ -1713,6 +1751,46 @@ set_ui_state(
             break;
 
 
+        case UI_STATE_WAITING_FOR_MOUSE:
+
+            gtk_label_set_markup(
+                GTK_LABEL(
+                    app->status_indicator
+                ),
+                "<span foreground='#fb8c00' size='20000'>&#x25CF;</span>"
+            );
+
+
+            gtk_label_set_markup(
+                GTK_LABEL(
+                    app->status_label
+                ),
+                "<span size='16000' weight='bold'>WAITING FOR MOUSE</span>"
+            );
+
+
+            gtk_button_set_label(
+                GTK_BUTTON(
+                    app->power_button
+                ),
+                "Turn Off"
+            );
+
+
+            gtk_widget_set_sensitive(
+                app->power_button,
+                TRUE
+            );
+
+
+            gtk_widget_set_sensitive(
+                app->device_combo,
+                FALSE
+            );
+
+            break;
+
+
         case UI_STATE_STOPPING:
 
             gtk_label_set_markup(
@@ -1727,7 +1805,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_label
                 ),
-                "<span size='16000' weight='bold'>STOPPINGâ€¦</span>"
+                "<span size='16000' weight='bold'>STOPPING</span>"
             );
 
 
@@ -1735,7 +1813,7 @@ set_ui_state(
                 GTK_BUTTON(
                     app->power_button
                 ),
-                "Turning Offâ€¦"
+                "Turning Off"
             );
 
 
@@ -1953,6 +2031,12 @@ status_timer(
     gboolean running =
         kinetic_scroll_is_running();
 
+    gboolean waiting =
+        running &&
+        daemon_waiting_for_mouse(
+            app
+        );
+
 
     if (
         app->ui_state ==
@@ -1961,7 +2045,9 @@ status_timer(
         if (running) {
             set_ui_state(
                 app,
-                UI_STATE_ON
+                waiting
+                    ? UI_STATE_WAITING_FOR_MOUSE
+                    : UI_STATE_ON
             );
         }
 
@@ -1985,13 +2071,18 @@ status_timer(
 
 
     if (running) {
+        UiState desired =
+            waiting
+                ? UI_STATE_WAITING_FOR_MOUSE
+                : UI_STATE_ON;
+
         if (
             app->ui_state !=
-            UI_STATE_ON
+            desired
         ) {
             set_ui_state(
                 app,
-                UI_STATE_ON
+                desired
             );
         }
     }
@@ -2126,6 +2217,12 @@ start_kinetic_scroll(App *app)
         );
 
 
+    gchar *quoted_status_path =
+        g_shell_quote(
+            app->status_path
+        );
+
+
     gchar *quoted_device =
         g_shell_quote(
             app->config.device_path
@@ -2138,12 +2235,14 @@ start_kinetic_scroll(App *app)
             "HOME=%s "
             "DISPLAY=%s "
             "XAUTHORITY=%s "
+            "KINETIC_SCROLL_STATUS_FILE=%s "
             "%s "
             "%s",
 
             quoted_home,
             quoted_display,
             quoted_xauthority,
+            quoted_status_path,
             quoted_daemon,
             quoted_device
         );
@@ -2239,6 +2338,10 @@ start_kinetic_scroll(App *app)
 
     g_free(
         quoted_device
+    );
+
+    g_free(
+        quoted_status_path
     );
 
     g_free(
@@ -5881,6 +5984,30 @@ main(
         "%s/.config/kinetic-scroll/config.ini",
         home
     );
+
+
+    const char *runtime_dir =
+        g_get_user_runtime_dir();
+
+    if (
+        runtime_dir &&
+        *runtime_dir
+    ) {
+        snprintf(
+            app.status_path,
+            sizeof(app.status_path),
+            "%s/kinetic-scroll.status",
+            runtime_dir
+        );
+    }
+    else {
+        snprintf(
+            app.status_path,
+            sizeof(app.status_path),
+            "/tmp/kinetic-scroll-%lu.status",
+            (unsigned long)getuid()
+        );
+    }
 
 
     config_defaults(

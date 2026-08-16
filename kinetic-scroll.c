@@ -1279,6 +1279,53 @@ kinetic_bypass_is_active(
 
 
 /* ============================================================
+ * RUNTIME STATUS
+ * ============================================================
+ */
+
+static const char *
+runtime_status_path(void)
+{
+    const char *path = getenv("KINETIC_SCROLL_STATUS_FILE");
+    return path && *path ? path : NULL;
+}
+
+
+static void
+write_runtime_status(const char *status)
+{
+    const char *path = runtime_status_path();
+
+    if (!path)
+        return;
+
+    FILE *file = fopen(path, "w");
+
+    if (!file)
+        return;
+
+    fprintf(file, "%s\n", status);
+    fclose(file);
+
+    /*
+     * The daemon normally runs as root through pkexec while the UI runs as
+     * the desktop user, so leave the tiny state file readable.
+     */
+    chmod(path, 0644);
+}
+
+
+static void
+remove_runtime_status(void)
+{
+    const char *path = runtime_status_path();
+
+    if (path)
+        unlink(path);
+}
+
+
+/* ============================================================
  * TIME / SIGNALS
  * ============================================================
  */
@@ -1836,6 +1883,8 @@ main(
         device
     );
 
+    write_runtime_status("connected");
+
     printf(
         "Press Ctrl+C to stop.\n\n"
     );
@@ -1845,6 +1894,8 @@ main(
         .fd = physical_fd,
         .events = POLLIN
     };
+
+    double last_reconnect_attempt = 0.0;
 
 
     double target_velocity = 0.0;
@@ -1916,16 +1967,128 @@ main(
     while (
         running
     ) {
+        int poll_timeout =
+            physical_fd >= 0
+                ? POLL_MS
+                : 100;
+
         int poll_result =
             poll(
                 &pfd,
                 1,
-                POLL_MS
+                poll_timeout
             );
 
 
         double now =
             now_seconds();
+
+
+        /*
+         * A stable /dev/input/by-id name can point at a new event node after a
+         * USB reconnect, but an already-open evdev fd remains dead. Reopen and
+         * re-grab the original stable path while keeping the virtual mouse alive.
+         */
+        if (
+            physical_fd < 0 &&
+            now - last_reconnect_attempt >= 0.5
+        ) {
+            last_reconnect_attempt = now;
+
+            int new_fd =
+                open(
+                    device,
+                    O_RDONLY | O_NONBLOCK
+                );
+
+            if (new_fd >= 0) {
+                if (
+                    ioctl(
+                        new_fd,
+                        EVIOCGRAB,
+                        1
+                    ) == 0
+                ) {
+                    physical_fd = new_fd;
+                    pfd.fd = physical_fd;
+                    pfd.events = POLLIN;
+                    pfd.revents = 0;
+
+                    printf(
+                        "Physical mouse reconnected; input grab restored: %s\n",
+                        device
+                    );
+
+                    write_runtime_status("connected");
+                }
+                else {
+                    close(new_fd);
+                }
+            }
+        }
+
+
+        if (
+            physical_fd >= 0 &&
+            poll_result > 0 &&
+            (
+                pfd.revents &
+                (POLLERR | POLLHUP | POLLNVAL)
+            )
+        ) {
+            fprintf(
+                stderr,
+                "Physical mouse disconnected. Waiting for %s...\n",
+                device
+            );
+
+            ioctl(physical_fd, EVIOCGRAB, 0);
+            close(physical_fd);
+
+            physical_fd = -1;
+            pfd.fd = -1;
+            pfd.revents = 0;
+
+            write_runtime_status("waiting");
+
+            clear_grab_cursor(
+                display,
+                &grab_cursor_window
+            );
+
+            target_velocity = 0.0;
+            output_velocity = 0.0;
+            output_accumulator = 0.0;
+            isolated_notch_remaining = 0.0;
+
+            gesture_detents = 0;
+            physical_scrolling = 0;
+            previous_detent_time = 0.0;
+            last_detent_time = 0.0;
+            gesture_target = None;
+
+            acceleration_start_time = 0.0;
+            acceleration_last_detent_time = 0.0;
+            acceleration_bonus = 0.0;
+            acceleration_direction = 0;
+
+            grab_scroll_active = 0;
+            grab_cancelled_until_release = 0;
+            grab_active_button_code = 0;
+            grab_pending_dx = 0;
+            grab_pending_dy = 0;
+            grab_last_motion_time = 0.0;
+            grab_velocity_x = 0.0;
+            grab_velocity_y = 0.0;
+
+            drag_momentum_active = 0;
+            drag_throw_velocity_x = 0.0;
+            drag_throw_velocity_y = 0.0;
+            drag_output_accumulator_x = 0.0;
+            drag_output_accumulator_y = 0.0;
+
+            continue;
+        }
 
 
         /*
@@ -2836,6 +2999,73 @@ main(
                     }
                 }
             }
+
+            /*
+             * EOF or a hard evdev read error also means the physical fd is
+             * gone. EAGAIN/EWOULDBLOCK are normal for this nonblocking fd.
+             */
+            if (
+                physical_fd >= 0 &&
+                (
+                    bytes == 0 ||
+                    (
+                        bytes < 0 &&
+                        errno != EAGAIN &&
+                        errno != EWOULDBLOCK &&
+                        errno != EINTR
+                    )
+                )
+            ) {
+                fprintf(
+                    stderr,
+                    "Physical mouse input ended. Waiting for reconnect...\n"
+                );
+
+                ioctl(physical_fd, EVIOCGRAB, 0);
+                close(physical_fd);
+
+                physical_fd = -1;
+                pfd.fd = -1;
+                pfd.revents = 0;
+
+                write_runtime_status("waiting");
+
+                clear_grab_cursor(
+                    display,
+                    &grab_cursor_window
+                );
+
+                target_velocity = 0.0;
+                output_velocity = 0.0;
+                output_accumulator = 0.0;
+                isolated_notch_remaining = 0.0;
+
+                gesture_detents = 0;
+                physical_scrolling = 0;
+                previous_detent_time = 0.0;
+                last_detent_time = 0.0;
+                gesture_target = None;
+
+                acceleration_start_time = 0.0;
+                acceleration_last_detent_time = 0.0;
+                acceleration_bonus = 0.0;
+                acceleration_direction = 0;
+
+                grab_scroll_active = 0;
+                grab_cancelled_until_release = 0;
+                grab_active_button_code = 0;
+                grab_pending_dx = 0;
+                grab_pending_dy = 0;
+                grab_last_motion_time = 0.0;
+                grab_velocity_x = 0.0;
+                grab_velocity_y = 0.0;
+
+                drag_momentum_active = 0;
+                drag_throw_velocity_x = 0.0;
+                drag_throw_velocity_y = 0.0;
+                drag_output_accumulator_x = 0.0;
+                drag_output_accumulator_y = 0.0;
+            }
         }
 
 
@@ -3221,11 +3451,17 @@ main(
     }
 
 
-    ioctl(
-        physical_fd,
-        EVIOCGRAB,
-        0
-    );
+    if (physical_fd >= 0) {
+        ioctl(
+            physical_fd,
+            EVIOCGRAB,
+            0
+        );
+
+        close(physical_fd);
+    }
+
+    remove_runtime_status();
 
     ioctl(
         virtual_fd,
@@ -3233,7 +3469,6 @@ main(
     );
 
     close(virtual_fd);
-    close(physical_fd);
 
     /*
      * If the process is terminated during an active drag, restore the
