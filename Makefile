@@ -5,7 +5,6 @@ PREFIX ?= /usr/local
 BINDIR := $(PREFIX)/bin
 DATADIR := $(PREFIX)/share
 APPLICATIONSDIR := $(DATADIR)/applications
-ICONDIR := $(DATADIR)/icons/hicolor/scalable/apps
 
 CFLAGS ?= -O2 -Wall -Wextra
 
@@ -19,7 +18,6 @@ UI_SRC := kinetic-scroll-ui.c
 UI_BIN := kinetic-scroll-ui
 
 DESKTOP_FILE := kinetic-scroll-settings.desktop
-ICON_FILE := kinetic-scroll.svg
 
 
 .PHONY: all clean install uninstall
@@ -31,7 +29,7 @@ $(DAEMON_BIN): $(DAEMON_SRC)
 	$(CC) $(CFLAGS) \
 		$(DAEMON_SRC) \
 		-o $(DAEMON_BIN) \
-		-lX11 -lm
+		-lX11 -lXcursor -lm
 
 
 $(UI_BIN): $(UI_SRC)
@@ -49,31 +47,38 @@ clean:
 
 install: all
 	install -d $(DESTDIR)$(BINDIR)
-	install -m 0755 $(DAEMON_BIN) $(DESTDIR)$(BINDIR)/$(DAEMON_BIN)
-	install -m 0755 $(UI_BIN) $(DESTDIR)$(BINDIR)/$(UI_BIN)
 
-ifneq ($(wildcard $(DESKTOP_FILE)),)
+	install -m 0755 \
+		$(DAEMON_BIN) \
+		$(DESTDIR)$(BINDIR)/$(DAEMON_BIN)
+
+	install -m 0755 \
+		$(UI_BIN) \
+		$(DESTDIR)$(BINDIR)/$(UI_BIN)
+
 	install -d $(DESTDIR)$(APPLICATIONSDIR)
-	install -m 0644 $(DESKTOP_FILE) \
-		$(DESTDIR)$(APPLICATIONSDIR)/$(DESKTOP_FILE)
-endif
 
-ifneq ($(wildcard $(ICON_FILE)),)
-	install -d $(DESTDIR)$(ICONDIR)
-	install -m 0644 $(ICON_FILE) \
-		$(DESTDIR)$(ICONDIR)/$(ICON_FILE)
-endif
+	install -m 0644 \
+		$(DESKTOP_FILE) \
+		$(DESTDIR)$(APPLICATIONSDIR)/$(DESKTOP_FILE)
 
 	@echo
 	@echo "Installed Kinetic Scroll to $(PREFIX)"
+	@echo "  $(BINDIR)/$(DAEMON_BIN)"
+	@echo "  $(BINDIR)/$(UI_BIN)"
+	@echo "  $(APPLICATIONSDIR)/$(DESKTOP_FILE)"
 	@echo
 
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/$(DAEMON_BIN)
-	rm -f $(DESTDIR)$(BINDIR)/$(UI_BIN)
-	rm -f $(DESTDIR)$(APPLICATIONSDIR)/$(DESKTOP_FILE)
-	rm -f $(DESTDIR)$(ICONDIR)/$(ICON_FILE)
+	rm -f \
+		$(DESTDIR)$(BINDIR)/$(DAEMON_BIN)
+
+	rm -f \
+		$(DESTDIR)$(BINDIR)/$(UI_BIN)
+
+	rm -f \
+		$(DESTDIR)$(APPLICATIONSDIR)/$(DESKTOP_FILE)
 
 	@echo
 	@echo "Uninstalled Kinetic Scroll from $(PREFIX)"
