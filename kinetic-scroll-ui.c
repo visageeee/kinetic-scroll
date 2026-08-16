@@ -42,6 +42,9 @@ typedef struct {
 
     double max_speed;
     double initial_speed;
+    double acceleration;
+    double acceleration_delay;
+    double accelerated_max_speed;
 
     AppMode app_mode;
 
@@ -70,6 +73,9 @@ typedef struct {
 
     GtkWidget *max_speed_scale;
     GtkWidget *initial_speed_scale;
+    GtkWidget *acceleration_scale;
+    GtkWidget *acceleration_delay_scale;
+    GtkWidget *accelerated_max_speed_scale;
 
     GtkWidget *velocity_scale;
     GtkWidget *single_notch_scale;
@@ -112,6 +118,9 @@ config_defaults(Config *config)
 
     config->max_speed            = 50.0;
     config->initial_speed        = 5.0;
+    config->acceleration         = 20.0;
+    config->acceleration_delay   = 0.400;
+    config->accelerated_max_speed = 100.0;
 
     config->app_mode =
         APP_MODE_BLACKLIST;
@@ -498,6 +507,33 @@ load_config(
                 result.initial_speed =
                     number;
             }
+            else if (
+                strcmp(
+                    key,
+                    "acceleration"
+                ) == 0
+            ) {
+                result.acceleration =
+                    number;
+            }
+            else if (
+                strcmp(
+                    key,
+                    "acceleration_delay"
+                ) == 0
+            ) {
+                result.acceleration_delay =
+                    number;
+            }
+            else if (
+                strcmp(
+                    key,
+                    "accelerated_max_speed"
+                ) == 0
+            ) {
+                result.accelerated_max_speed =
+                    number;
+            }
         }
 
         else if (
@@ -695,6 +731,9 @@ save_config(App *app)
 
     char max_speed[64];
     char initial_speed[64];
+    char acceleration[64];
+    char acceleration_delay[64];
+    char accelerated_max_speed[64];
 
 
     g_ascii_formatd(
@@ -754,6 +793,30 @@ save_config(App *app)
     );
 
 
+    g_ascii_formatd(
+        acceleration,
+        sizeof(acceleration),
+        "%.3f",
+        app->config.acceleration
+    );
+
+
+    g_ascii_formatd(
+        acceleration_delay,
+        sizeof(acceleration_delay),
+        "%.3f",
+        app->config.acceleration_delay
+    );
+
+
+    g_ascii_formatd(
+        accelerated_max_speed,
+        sizeof(accelerated_max_speed),
+        "%.3f",
+        app->config.accelerated_max_speed
+    );
+
+
     if (
         fprintf(
             file,
@@ -771,6 +834,9 @@ save_config(App *app)
             "[speed]\n"
             "max_speed=%s\n"
             "initial_speed=%s\n"
+            "acceleration=%s\n"
+            "acceleration_delay=%s\n"
+            "accelerated_max_speed=%s\n"
             "\n"
 
             "[smoothing]\n"
@@ -791,6 +857,9 @@ save_config(App *app)
 
             max_speed,
             initial_speed,
+            acceleration,
+            acceleration_delay,
+            accelerated_max_speed,
 
             velocity,
             single,
@@ -1365,7 +1434,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_indicator
                 ),
-                "<span foreground='#e53935' size='20000'>●</span>"
+                "<span foreground='#e53935' size='20000'>&#x25CF;</span>"
             );
 
 
@@ -1413,7 +1482,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_indicator
                 ),
-                "<span foreground='#fbc02d' size='20000'>●</span>"
+                "<span foreground='#fbc02d' size='20000'>&#x25CF;</span>"
             );
 
 
@@ -1421,7 +1490,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_label
                 ),
-                "<span size='16000' weight='bold'>AUTHENTICATING…</span>"
+                "<span size='16000' weight='bold'>AUTHENTICATING</span>"
             );
 
 
@@ -1429,7 +1498,7 @@ set_ui_state(
                 GTK_BUTTON(
                     app->power_button
                 ),
-                "Turning On…"
+                "Turning On"
             );
 
 
@@ -1453,7 +1522,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_indicator
                 ),
-                "<span foreground='#43a047' size='20000'>●</span>"
+                "<span foreground='#43a047' size='20000'>&#x25CF;</span>"
             );
 
 
@@ -1493,7 +1562,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_indicator
                 ),
-                "<span foreground='#fbc02d' size='20000'>●</span>"
+                "<span foreground='#fbc02d' size='20000'>â—</span>"
             );
 
 
@@ -1501,7 +1570,7 @@ set_ui_state(
                 GTK_LABEL(
                     app->status_label
                 ),
-                "<span size='16000' weight='bold'>STOPPING…</span>"
+                "<span size='16000' weight='bold'>STOPPINGâ€¦</span>"
             );
 
 
@@ -1509,7 +1578,7 @@ set_ui_state(
                 GTK_BUTTON(
                     app->power_button
                 ),
-                "Turning Off…"
+                "Turning Offâ€¦"
             );
 
 
@@ -1844,10 +1913,10 @@ start_kinetic_scroll(App *app)
             app,
             "Could not find the kinetic-scroll executable.\n\n"
             "The UI looks for it:\n"
-            "• beside kinetic-scroll-ui\n"
-            "• in /usr/local/bin\n"
-            "• in /usr/bin\n"
-            "• in your PATH"
+            "â€¢ beside kinetic-scroll-ui\n"
+            "â€¢ in /usr/local/bin\n"
+            "â€¢ in /usr/bin\n"
+            "â€¢ in your PATH"
         );
 
         return;
@@ -3322,6 +3391,30 @@ settings_changed(
         );
 
 
+    app->config.acceleration =
+        gtk_range_get_value(
+            GTK_RANGE(
+                app->acceleration_scale
+            )
+        );
+
+
+    app->config.acceleration_delay =
+        gtk_range_get_value(
+            GTK_RANGE(
+                app->acceleration_delay_scale
+            )
+        );
+
+
+    app->config.accelerated_max_speed =
+        gtk_range_get_value(
+            GTK_RANGE(
+                app->accelerated_max_speed_scale
+            )
+        );
+
+
     app->config.velocity_smooth_time =
         gtk_range_get_value(
             GTK_RANGE(
@@ -3468,6 +3561,30 @@ reset_clicked(
             app->initial_speed_scale
         ),
         app->config.initial_speed
+    );
+
+
+    gtk_range_set_value(
+        GTK_RANGE(
+            app->acceleration_scale
+        ),
+        app->config.acceleration
+    );
+
+
+    gtk_range_set_value(
+        GTK_RANGE(
+            app->acceleration_delay_scale
+        ),
+        app->config.acceleration_delay
+    );
+
+
+    gtk_range_set_value(
+        GTK_RANGE(
+            app->accelerated_max_speed_scale
+        ),
+        app->config.accelerated_max_speed
     );
 
 
@@ -4046,6 +4163,56 @@ build_ui(App *app)
     );
 
 
+    app->acceleration_scale =
+        make_scale(
+            0.0,
+            100.0,
+            1.0,
+            app->config.acceleration,
+            0
+        );
+
+
+    gtk_widget_set_tooltip_text(
+        app->acceleration_scale,
+        "How quickly sustained fast wheel movement builds speed beyond "
+        "the normal maximum. Set to 0 to disable acceleration."
+    );
+
+
+    app->acceleration_delay_scale =
+        make_scale(
+            0.0,
+            2.0,
+            0.05,
+            app->config.acceleration_delay,
+            2
+        );
+
+
+    gtk_widget_set_tooltip_text(
+        app->acceleration_delay_scale,
+        "How long the wheel must stay near maximum speed before "
+        "acceleration begins."
+    );
+
+
+    app->accelerated_max_speed_scale =
+        make_scale(
+            50.0,
+            250.0,
+            5.0,
+            app->config.accelerated_max_speed,
+            0
+        );
+
+
+    gtk_widget_set_tooltip_text(
+        app->accelerated_max_speed_scale,
+        "Maximum speed that sustained-scroll acceleration is allowed to reach."
+    );
+
+
     attach_setting(
         GTK_GRID(
             speed_grid
@@ -4063,6 +4230,36 @@ build_ui(App *app)
         1,
         "Initial speed",
         app->initial_speed_scale
+    );
+
+
+    attach_setting(
+        GTK_GRID(
+            speed_grid
+        ),
+        2,
+        "Acceleration",
+        app->acceleration_scale
+    );
+
+
+    attach_setting(
+        GTK_GRID(
+            speed_grid
+        ),
+        3,
+        "Acceleration delay",
+        app->acceleration_delay_scale
+    );
+
+
+    attach_setting(
+        GTK_GRID(
+            speed_grid
+        ),
+        4,
+        "Accelerated maximum",
+        app->accelerated_max_speed_scale
     );
 
 
@@ -4775,6 +4972,9 @@ build_ui(App *app)
 
         app->max_speed_scale,
         app->initial_speed_scale,
+        app->acceleration_scale,
+        app->acceleration_delay_scale,
+        app->accelerated_max_speed_scale,
 
         app->velocity_scale,
         app->single_notch_scale,

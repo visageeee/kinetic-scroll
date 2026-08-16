@@ -53,6 +53,9 @@ typedef struct {
 
     double max_speed;
     double initial_speed;
+    double acceleration;
+    double acceleration_delay;
+    double accelerated_max_speed;
 
     AppMode app_mode;
 
@@ -76,6 +79,9 @@ config_defaults(Config *config)
 
     config->max_speed            = 50.0;
     config->initial_speed        = 5.0;
+    config->acceleration         = 20.0;
+    config->acceleration_delay   = 0.400;
+    config->accelerated_max_speed = 100.0;
 
     config->app_mode             = APP_MODE_BLACKLIST;
 }
@@ -355,6 +361,33 @@ load_config(
                 result.initial_speed =
                     number;
             }
+            else if (
+                strcmp(
+                    key,
+                    "acceleration"
+                ) == 0
+            ) {
+                result.acceleration =
+                    number;
+            }
+            else if (
+                strcmp(
+                    key,
+                    "acceleration_delay"
+                ) == 0
+            ) {
+                result.acceleration_delay =
+                    number;
+            }
+            else if (
+                strcmp(
+                    key,
+                    "accelerated_max_speed"
+                ) == 0
+            ) {
+                result.accelerated_max_speed =
+                    number;
+            }
         }
 
         else if (
@@ -463,6 +496,15 @@ load_config(
     if (result.initial_speed < 0.0)
         result.initial_speed = 0.0;
 
+    if (result.acceleration < 0.0)
+        result.acceleration = 0.0;
+
+    if (result.acceleration_delay < 0.0)
+        result.acceleration_delay = 0.0;
+
+    if (result.accelerated_max_speed < result.max_speed)
+        result.accelerated_max_speed = result.max_speed;
+
 
     *config = result;
 
@@ -485,6 +527,9 @@ print_config(
         "  stop speed:         %.2f\n"
         "  max speed:          %.2f\n"
         "  initial speed:      %.2f\n"
+        "  acceleration:       %.2f\n"
+        "  acceleration delay: %.3f\n"
+        "  accelerated max:    %.2f\n"
         "  app mode:           %s\n"
         "  app list:",
 
@@ -498,6 +543,9 @@ print_config(
 
         config->max_speed,
         config->initial_speed,
+        config->acceleration,
+        config->acceleration_delay,
+        config->accelerated_max_speed,
 
         config->app_mode == APP_MODE_WHITELIST
             ? "whitelist"
@@ -1306,6 +1354,16 @@ main(
      */
     Window gesture_target = None;
 
+    /*
+     * Sustained high-speed wheel input can build speed beyond the normal
+     * max_speed ceiling. This timer starts only while physical input stays
+     * near the normal maximum.
+     */
+    double acceleration_start_time = 0.0;
+    double acceleration_last_detent_time = 0.0;
+    double acceleration_bonus = 0.0;
+    int acceleration_direction = 0;
+
 
     while (
         running
@@ -1440,6 +1498,10 @@ main(
                             last_detent_time = 0.0;
 
                             gesture_target = None;
+                            acceleration_start_time = 0.0;
+                            acceleration_last_detent_time = 0.0;
+                            acceleration_bonus = 0.0;
+                            acceleration_direction = 0;
 
 
                             if (
@@ -1483,6 +1545,70 @@ main(
                         }
 
 
+                        /*
+                         * Acceleration has its own continuity window. It is kept
+                         * deliberately separate from the short kinetic gesture
+                         * timeout, because ordinary mouse-wheel detents can easily
+                         * be far enough apart to be classified as separate kinetic
+                         * gestures while still clearly being one sustained spin by
+                         * the user.
+                         */
+                        double acceleration_interval = 0.0;
+
+                        if (
+                            acceleration_last_detent_time > 0.0
+                        ) {
+                            acceleration_interval =
+                                t - acceleration_last_detent_time;
+                        }
+
+                        double acceleration_session_timeout =
+                            config.gesture_timeout * 6.0;
+
+                        if (
+                            acceleration_session_timeout < 0.750
+                        ) {
+                            acceleration_session_timeout = 0.750;
+                        }
+
+                        int acceleration_continues =
+                            config.acceleration > 0.0 &&
+                            acceleration_start_time > 0.0 &&
+                            acceleration_direction == direction &&
+                            acceleration_interval > 0.0 &&
+                            acceleration_interval <=
+                                acceleration_session_timeout;
+
+                        if (
+                            !acceleration_continues
+                        ) {
+                            acceleration_start_time = t;
+                            acceleration_bonus = 0.0;
+                            acceleration_direction = direction;
+                        }
+                        else {
+                            double held_time =
+                                t - acceleration_start_time;
+
+                            if (
+                                held_time >= config.acceleration_delay
+                            ) {
+                                acceleration_bonus +=
+                                    config.acceleration *
+                                    acceleration_interval;
+
+                                if (
+                                    acceleration_bonus >
+                                    config.accelerated_max_speed
+                                ) {
+                                    acceleration_bonus =
+                                        config.accelerated_max_speed;
+                                }
+                            }
+                        }
+
+                        acceleration_last_detent_time = t;
+
                         if (
                             interval <= 0.0 ||
                             interval >
@@ -1511,9 +1637,21 @@ main(
                                 magnitude *
                                 HIRES_PER_DETENT;
 
+                            double new_gesture_speed =
+                                config.initial_speed +
+                                acceleration_bonus;
+
+                            if (
+                                new_gesture_speed >
+                                config.accelerated_max_speed
+                            ) {
+                                new_gesture_speed =
+                                    config.accelerated_max_speed;
+                            }
+
                             target_velocity =
                                 direction *
-                                config.initial_speed;
+                                new_gesture_speed;
                         }
                         else {
                             gesture_detents +=
@@ -1523,18 +1661,35 @@ main(
                                 1;
 
 
-                            double measured_speed =
+                            double raw_measured_speed =
                                 (double)magnitude /
                                 interval;
 
+                            double measured_speed =
+                                raw_measured_speed;
+
+                            /*
+                             * The physical component is still limited by max_speed;
+                             * acceleration_bonus is the extra velocity earned by
+                             * sustained same-direction wheel activity.
+                             */
                             if (
-                                measured_speed >
-                                config.max_speed
+                                measured_speed > config.max_speed
                             ) {
                                 measured_speed =
                                     config.max_speed;
                             }
 
+                            measured_speed +=
+                                acceleration_bonus;
+
+                            if (
+                                measured_speed >
+                                config.accelerated_max_speed
+                            ) {
+                                measured_speed =
+                                    config.accelerated_max_speed;
+                            }
 
                             double measured_velocity =
                                 direction *
@@ -1554,6 +1709,10 @@ main(
                             ) {
                                 output_velocity = 0.0;
                                 output_accumulator = 0.0;
+                                acceleration_start_time = 0.0;
+                                acceleration_last_detent_time = 0.0;
+                            acceleration_bonus = 0.0;
+                            acceleration_direction = 0;
                             }
 
 
@@ -1709,6 +1868,10 @@ main(
                 last_detent_time = 0.0;
 
                 gesture_target = None;
+                acceleration_start_time = 0.0;
+                acceleration_last_detent_time = 0.0;
+                            acceleration_bonus = 0.0;
+                            acceleration_direction = 0;
             }
         }
 
@@ -1767,6 +1930,10 @@ main(
             last_detent_time = 0.0;
 
             gesture_target = None;
+            acceleration_start_time = 0.0;
+            acceleration_last_detent_time = 0.0;
+                            acceleration_bonus = 0.0;
+                            acceleration_direction = 0;
         }
 
 
@@ -1847,6 +2014,10 @@ main(
                 last_detent_time = 0.0;
 
                 gesture_target = None;
+                acceleration_start_time = 0.0;
+                acceleration_last_detent_time = 0.0;
+                            acceleration_bonus = 0.0;
+                            acceleration_direction = 0;
             }
         }
 
@@ -1916,3 +2087,4 @@ main(
 
     return EXIT_SUCCESS;
 }
+
