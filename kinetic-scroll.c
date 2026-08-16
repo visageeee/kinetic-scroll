@@ -1296,6 +1296,16 @@ main(
 
     int bypass_wheel_frame = 0;
 
+    /*
+     * X11 child window where the current kinetic gesture began.
+     *
+     * uinput wheel events always follow the real pointer, so we cannot
+     * truly deliver high-resolution momentum to an old target. Instead,
+     * once the physical wheel gesture has ended, we cancel any remaining
+     * smoothed/momentum output if the pointer has left this window.
+     */
+    Window gesture_target = None;
+
 
     while (
         running
@@ -1429,6 +1439,8 @@ main(
                             previous_detent_time = 0.0;
                             last_detent_time = 0.0;
 
+                            gesture_target = None;
+
 
                             if (
                                 forward_event(
@@ -1477,6 +1489,17 @@ main(
                                 config.gesture_timeout *
                                 3.0
                         ) {
+                            /*
+                             * New gesture: remember the exact deepest X11
+                             * child currently under the pointer. The target
+                             * remains associated with this gesture until its
+                             * smoothed output/momentum is finished.
+                             */
+                            gesture_target =
+                                window_under_pointer(
+                                    display
+                                );
+
                             gesture_detents =
                                 magnitude;
 
@@ -1647,6 +1670,49 @@ main(
         }
 
 
+        /*
+         * TARGET LOCK FALLBACK
+         *
+         * The virtual uinput mouse cannot direct REL_WHEEL_HI_RES to an
+         * arbitrary old X11 window: its events always go to whatever the
+         * real pointer is currently over. To prevent a finished flick from
+         * suddenly continuing in another pane/window, cancel the remaining
+         * smoothed output as soon as the pointer leaves the window where the
+         * gesture began.
+         *
+         * We deliberately perform this only after the physical wheel gesture
+         * has ended. While the user is still actively turning the wheel, it
+         * retains normal mouse-over behaviour.
+         */
+        if (
+            !physical_scrolling &&
+            gesture_detents > 0 &&
+            gesture_target != None
+        ) {
+            Window current_target =
+                window_under_pointer(
+                    display
+                );
+
+            if (
+                current_target != gesture_target
+            ) {
+                target_velocity = 0.0;
+                output_velocity = 0.0;
+                output_accumulator = 0.0;
+
+                isolated_notch_remaining = 0.0;
+
+                gesture_detents = 0;
+
+                previous_detent_time = 0.0;
+                last_detent_time = 0.0;
+
+                gesture_target = None;
+            }
+        }
+
+
         /* isolated notch */
 
         if (
@@ -1680,6 +1746,27 @@ main(
                 isolated_notch_remaining =
                     0.0;
             }
+        }
+
+
+        /*
+         * An isolated notch has no momentum phase. Once its smoothed
+         * remainder is gone and the physical gesture is over, release the
+         * locked target so the next wheel action can choose a new one.
+         */
+        if (
+            !physical_scrolling &&
+            gesture_detents == 1 &&
+            fabs(
+                isolated_notch_remaining
+            ) <= 0.001
+        ) {
+            gesture_detents = 0;
+
+            previous_detent_time = 0.0;
+            last_detent_time = 0.0;
+
+            gesture_target = None;
         }
 
 
@@ -1758,6 +1845,8 @@ main(
 
                 previous_detent_time = 0.0;
                 last_detent_time = 0.0;
+
+                gesture_target = None;
             }
         }
 
