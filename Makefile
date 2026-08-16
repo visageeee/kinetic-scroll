@@ -8,8 +8,8 @@ APPLICATIONSDIR := $(DATADIR)/applications
 
 CFLAGS ?= -O2 -Wall -Wextra
 
-GTK_CFLAGS := $(shell pkg-config --cflags gtk+-3.0)
-GTK_LIBS := $(shell pkg-config --libs gtk+-3.0)
+GTK_CFLAGS = $(shell pkg-config --cflags gtk+-3.0)
+GTK_LIBS = $(shell pkg-config --libs gtk+-3.0)
 
 DAEMON_SRC := kinetic-scroll.c
 DAEMON_BIN := kinetic-scroll
